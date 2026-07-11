@@ -1,3 +1,4 @@
 from expense_analyser.parsers.base import StatementParser
+from expense_analyser.parsers.northwind_federal_statement import NorthwindFederalStatementParser
 
-PARSER_REGISTRY: dict[str, type[StatementParser]] = {}
+PARSER_REGISTRY: dict[str, type[StatementParser]] = {"bank_statement": NorthwindFederalStatementParser}
