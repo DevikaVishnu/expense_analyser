@@ -32,7 +32,8 @@ e.g. `expense_reports/NorthwindFederal_checking/bank_statment/` and `expense_rep
 - [x] `Transaction` model
 - [x] `StatementParser` interface + registry
 - [x] SQLite storage layer with idempotent inserts
-- [ ] Parsers for NorthwindFederal checking (bank statement + transaction history formats) — in progress
+- [x] `NorthwindFederalStatementParser` (official bank statement format)
+- [ ] Parser for NorthwindFederal checking transaction-history export format
 - [ ] Ingestion CLI
 - [ ] Categorization CLI (with merchant-rule auto-suggestion)
 - [ ] Spend analysis / reporting
