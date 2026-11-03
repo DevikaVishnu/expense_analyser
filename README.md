@@ -152,6 +152,7 @@ One real account can have PDFs in more than one layout, such as a mailed stateme
 
 - Pluggable statement parsers through `StatementParser` and a registry
 - `NorthwindFederalStatementParser` for the official bank statement format
+- `ContosoBankStatementParser` for Contoso Bank checking statements. It checks that the parsed transactions add up to the statement's beginning and ending balances.
 - SQLite storage with idempotent inserts
 - Ingestion CLI
 - Categorization CLI with learned merchant rules and review modes
