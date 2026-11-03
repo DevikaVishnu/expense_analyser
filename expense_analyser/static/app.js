@@ -86,12 +86,33 @@ async function patchJSON(url, body) {
   return res.json();
 }
 
+async function postJSON(url, body) {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!res.ok) {
+    let detail = `${url} failed: ${res.status}`;
+    try {
+      const data = await res.json();
+      if (typeof data.detail === "string") detail = data.detail;
+    } catch (_) {
+      // not JSON — keep the generic message
+    }
+    throw new Error(detail);
+  }
+  return res.json();
+}
+
 let allMonths = [];
 let allCategories = [];
 let monthCategories = [];
 let monthTransactions = [];
 let activeMonth = null;
 let activeCategory = null;
+let reviewGroups = [];
+let inReview = false;
 
 let toastTimer;
 function showToast(msg) {
@@ -108,7 +129,7 @@ function renderSidebar() {
   const sorted = [...allMonths].sort((a, b) => b.month.localeCompare(a.month));
   sorted.forEach((m) => {
     const item = document.createElement("div");
-    item.className = "s-item" + (m.month === activeMonth ? " on" : "");
+    item.className = "s-item" + (!inReview && m.month === activeMonth ? " on" : "");
     item.textContent = formatMonthFull(m.month);
     item.addEventListener("click", () => selectMonth(m.month));
     container.appendChild(item);
@@ -240,10 +261,15 @@ function makeCategoryPill(txn) {
 
   const label = txn.category || "Uncategorized";
 
+  const isSuggested = txn.category_status === "suggested";
   const pill = document.createElement("span");
-  pill.className = "pill";
+  pill.className = "pill" + (isSuggested ? " suggested" : "");
   pill.setAttribute("role", "button");
   pill.setAttribute("tabindex", "0");
+  if (isSuggested) {
+    pill.title = "Suggested, not yet confirmed. Pick a category to confirm it, or use Needs review.";
+    pill.setAttribute("aria-label", `${label}, suggested, not yet confirmed`);
+  }
   pill.appendChild(makeBadge(label, "pill-badge"));
   const text = document.createElement("span");
   text.textContent = label;
@@ -431,6 +457,252 @@ async function reassign(txn, newCategory) {
   renderKpis();
   renderCategories();
   if (activeCategory) renderTransactions(transactionsForCategory(activeCategory));
+  loadReview();
+}
+
+// ---- Needs review ----
+
+function reviewTransactionCount() {
+  return reviewGroups.reduce((n, g) => n + g.transactions.length, 0);
+}
+
+function renderReviewCount() {
+  const el = document.getElementById("review-count");
+  const n = reviewTransactionCount();
+  el.textContent = n;
+  el.classList.toggle("has-items", n > 0);
+}
+
+async function loadReview() {
+  reviewGroups = await fetchJSON("/api/review");
+  renderReviewCount();
+  if (inReview) renderReview();
+}
+
+function showDashboardView() {
+  inReview = false;
+  document.getElementById("review-card").style.display = "none";
+  document.getElementById("dashboard").style.display = "block";
+  document.getElementById("review-nav").classList.remove("on");
+}
+
+async function showReview() {
+  inReview = true;
+  document.getElementById("dashboard").style.display = "none";
+  document.getElementById("review-card").style.display = "block";
+  document.getElementById("review-nav").classList.add("on");
+  renderSidebar();
+  await loadReview();
+}
+
+function renderReviewSummary() {
+  const summary = document.getElementById("review-summary");
+  const suggestedCount = reviewGroups.filter((g) => g.suggestion).length;
+  if (reviewGroups.length === 0) {
+    summary.textContent = "";
+  } else {
+    summary.textContent =
+      `${reviewTransactionCount()} transaction(s) from ${reviewGroups.length} merchant(s). ` +
+      "Suggested categories already count in your totals; confirming saves them as rules for next time.";
+  }
+  const btn = document.getElementById("confirm-all-btn");
+  btn.style.display = suggestedCount > 0 ? "" : "none";
+  btn.textContent = `Confirm all ${suggestedCount} suggestion${suggestedCount === 1 ? "" : "s"}`;
+  renderReviewCount();
+}
+
+function renderReview() {
+  const body = document.getElementById("review-body");
+  body.textContent = "";
+  renderReviewSummary();
+  if (reviewGroups.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "empty-state";
+    empty.textContent = "All caught up. Nothing is waiting for review.";
+    body.appendChild(empty);
+    return;
+  }
+  reviewGroups.forEach((group) => body.appendChild(renderReviewRow(group)));
+}
+
+const NEW_CATEGORY = "__new__";
+
+function makeCategorySelect(group, onChange) {
+  const select = document.createElement("select");
+  select.className = "rv-select";
+  select.setAttribute("aria-label", `Category for ${group.label}`);
+
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = "Choose a category…";
+  select.appendChild(placeholder);
+
+  const options = categoryOptions(null);
+  if (group.suggestion && !options.includes(group.suggestion.category)) options.push(group.suggestion.category);
+  options.sort().forEach((name) => {
+    const opt = document.createElement("option");
+    opt.value = name;
+    opt.textContent = name;
+    select.appendChild(opt);
+  });
+
+  const addNew = document.createElement("option");
+  addNew.value = NEW_CATEGORY;
+  addNew.textContent = "+ New category…";
+  select.appendChild(addNew);
+
+  select.value = group.suggestion ? group.suggestion.category : "";
+  let previous = select.value;
+
+  select.addEventListener("change", () => {
+    if (select.value === NEW_CATEGORY) {
+      const name = (window.prompt("Name for the new category:") || "").trim();
+      if (name) {
+        const opt = document.createElement("option");
+        opt.value = name;
+        opt.textContent = name;
+        select.insertBefore(opt, addNew);
+        select.value = name;
+      } else {
+        select.value = previous;
+      }
+    }
+    previous = select.value;
+    onChange();
+  });
+  return select;
+}
+
+function renderReviewRow(group) {
+  const row = document.createElement("div");
+  row.className = "rv-row";
+
+  const info = document.createElement("div");
+  const merchant = document.createElement("div");
+  merchant.className = "rv-merchant";
+  merchant.textContent = group.label;
+  info.appendChild(merchant);
+
+  const n = group.transactions.length;
+  const meta = document.createElement("div");
+  meta.className = "rv-meta mono";
+  meta.textContent = `${n} transaction${n === 1 ? "" : "s"} · ${formatSignedMoney(group.total)}`;
+  info.appendChild(meta);
+
+  group.transactions.slice(0, 2).forEach((t) => {
+    const sample = document.createElement("div");
+    sample.className = "rv-sample mono";
+    sample.textContent = `${t.transaction_date}  ${formatSignedMoney(t.amount)}  ${t.description}`;
+    sample.title = t.description;
+    info.appendChild(sample);
+  });
+  if (n > 2) {
+    const more = document.createElement("div");
+    more.className = "rv-sample";
+    more.textContent = `+ ${n - 2} more`;
+    info.appendChild(more);
+  }
+
+  if (group.suggestion) {
+    const reason = document.createElement("div");
+    reason.className = "rv-reason";
+    if (group.suggestion.confidence !== "high") {
+      const unsure = document.createElement("span");
+      unsure.className = "unsure";
+      unsure.textContent = "Worth a check: ";
+      reason.appendChild(unsure);
+    }
+    reason.appendChild(document.createTextNode(`suggested because ${group.suggestion.reason}`));
+    info.appendChild(reason);
+  }
+  row.appendChild(info);
+
+  const confirmBtn = document.createElement("button");
+  confirmBtn.type = "button";
+  confirmBtn.className = "btn";
+  confirmBtn.textContent = "Confirm";
+
+  const select = makeCategorySelect(group, () => {
+    confirmBtn.disabled = !select.value;
+    confirmBtn.setAttribute("aria-label", `Confirm ${group.label} as ${select.value || "nothing yet"}`);
+  });
+  group.select = select;
+  confirmBtn.disabled = !select.value;
+  confirmBtn.setAttribute("aria-label", `Confirm ${group.label} as ${select.value || "nothing yet"}`);
+  confirmBtn.addEventListener("click", () => confirmGroups([group]));
+
+  row.appendChild(select);
+  row.appendChild(confirmBtn);
+  group.row = row;
+  return row;
+}
+
+async function confirmGroups(groups) {
+  const decisions = groups
+    .filter((g) => g.select && g.select.value)
+    .map((g) => ({ transaction_ids: g.transactions.map((t) => t.id), category: g.select.value }));
+  if (decisions.length === 0) return;
+
+  try {
+    const result = await postJSON("/api/review/confirm", { decisions });
+    showToast(
+      groups.length === 1
+        ? `Confirmed ${groups[0].label} as ${decisions[0].category}`
+        : `Confirmed ${result.confirmed} transaction(s)`
+    );
+  } catch (err) {
+    showToast(`Couldn't confirm: ${err.message}`);
+    return;
+  }
+
+  // Remove confirmed rows in place, so choices made in other rows survive.
+  const done = new Set(groups.filter((g) => g.select && g.select.value));
+  done.forEach((g) => g.row && g.row.remove());
+  reviewGroups = reviewGroups.filter((g) => !done.has(g));
+  if (reviewGroups.length === 0) renderReview();
+  else renderReviewSummary();
+
+  [allMonths, allCategories] = await Promise.all([fetchJSON("/api/months"), fetchJSON("/api/categories")]);
+  renderSidebar();
+}
+
+// ---- Import ----
+
+async function importStatements() {
+  const btn = document.getElementById("import-btn");
+  btn.disabled = true;
+  btn.textContent = "Importing…";
+  try {
+    const result = await postJSON("/api/import");
+    if (result.added === 0) {
+      showToast(
+        result.suggested > 0
+          ? `No new statements, but suggested a category for ${result.suggested} transaction(s) waiting for review.`
+          : "No new transactions found in the statements folder."
+      );
+    } else {
+      showToast(
+        `Imported ${result.added} new transaction(s): ${result.from_rules + result.income} categorized from your rules, ` +
+          `${result.suggested} suggested. ${result.needs_review} waiting for review.`
+      );
+    }
+    [allMonths, allCategories] = await Promise.all([fetchJSON("/api/months"), fetchJSON("/api/categories")]);
+    if ((result.added > 0 || result.suggested > 0) && result.needs_review > 0) {
+      await showReview();
+    } else {
+      await loadReview();
+      if (!inReview && allMonths.length > 0) {
+        const latest = [...allMonths].sort((a, b) => b.month.localeCompare(a.month))[0];
+        await selectMonth(activeMonth || latest.month);
+      }
+    }
+    renderSidebar();
+  } catch (err) {
+    showToast(`Import failed: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Import statements";
+  }
 }
 
 document.addEventListener("click", closeAllDropdowns);
@@ -438,6 +710,7 @@ document.addEventListener("click", closeAllDropdowns);
 async function selectMonth(month) {
   activeMonth = month;
   activeCategory = null;
+  showDashboardView();
   renderSidebar();
   document.getElementById("tx-card").style.display = "none";
   document.getElementById("subgroup-card").style.display = "none";
@@ -484,11 +757,25 @@ function initDarkMode() {
 
 async function init() {
   initDarkMode();
+  document.getElementById("import-btn").addEventListener("click", importStatements);
+  document.getElementById("confirm-all-btn").addEventListener("click", () =>
+    confirmGroups(reviewGroups.filter((g) => g.suggestion))
+  );
+  const reviewNav = document.getElementById("review-nav");
+  reviewNav.addEventListener("click", showReview);
+  reviewNav.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      showReview();
+    }
+  });
+
   [allMonths, allCategories] = await Promise.all([fetchJSON("/api/months"), fetchJSON("/api/categories")]);
+  loadReview();
   if (allMonths.length === 0) {
     const empty = document.createElement("p");
     empty.className = "empty-state";
-    empty.textContent = "No data yet — run ingestion and categorization first.";
+    empty.textContent = "No data yet. Put statement PDFs in the statements folder and click Import statements.";
     document.getElementById("cat-body").appendChild(empty);
     return;
   }

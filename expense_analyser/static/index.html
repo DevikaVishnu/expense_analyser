@@ -5,16 +5,24 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Expense Analyser</title>
   <link rel="stylesheet" href="/static/style.css" />
+  <link rel="icon" href="data:," />
 </head>
 <body>
   <div class="shell" id="shell">
     <div class="nav">
       <span class="logo">expense analyser</span>
-      <button class="dm-btn" id="dm-btn" type="button">Dark mode</button>
+      <div class="nav-actions">
+        <button class="btn" id="import-btn" type="button" title="Load any new statement PDFs from the statements folder">Import statements</button>
+        <button class="dm-btn" id="dm-btn" type="button">Dark mode</button>
+      </div>
     </div>
 
     <div class="body">
       <div class="sidebar">
+        <div class="s-item review-item" id="review-nav" role="button" tabindex="0">
+          <span>Needs review</span>
+          <span class="count" id="review-count" aria-label="transactions waiting for review">0</span>
+        </div>
         <div class="s-lbl">Period</div>
         <div id="sidebar-months"></div>
       </div>
@@ -22,6 +30,18 @@
       <div class="content">
         <div id="toast" class="toast"><span id="toast-msg"></span></div>
 
+        <div class="card" id="review-card" style="display: none">
+          <div class="card-head">
+            <div>
+              <div class="card-title">Needs review</div>
+              <div class="card-hint" id="review-summary"></div>
+            </div>
+            <button class="btn primary" id="confirm-all-btn" type="button">Confirm all suggestions</button>
+          </div>
+          <div id="review-body"></div>
+        </div>
+
+        <div id="dashboard">
         <div class="kpis">
           <div class="kpi">
             <div class="kpi-lbl">Total spend</div>
@@ -62,6 +82,7 @@
             <div class="card-hint">Click the category pill to reassign</div>
           </div>
           <div id="tx-body"></div>
+        </div>
         </div>
       </div>
     </div>
