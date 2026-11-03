@@ -95,3 +95,28 @@ Three ways to check a workflow is actually correct, in increasing order of confi
 1. Read it against the schema above — `on`/`jobs.<id>.runs-on`/`jobs.<id>.steps` present and sensible. Catches obvious structural mistakes; YAML is indentation-sensitive, so this pass is worth doing carefully.
 2. Simulate the `run:` steps locally (exactly what CI will do: `pip install -r requirements.txt`, then `pytest`) — catches "do the tests actually pass" and "are dependencies listed correctly," which is most of what breaks. Doesn't catch YAML syntax errors or typos in action names/versions.
 3. Push it and watch the Actions tab. The only real ground truth — GitHub validates the YAML itself (a malformed file shows "Invalid workflow file" instead of running), and a valid one gives a genuine pass/fail from an actual run, not a simulation.
+## Merchant-key collisions come from boilerplate prefixes
+
+A merchant rule is keyed on the first two words of a description. That works until the first words describe *how* the money moved instead of *who* got it. On Northwind Federal, both transfers to Contoso Bank and tuition payments start with `EFT AUTOMATED CLEARING`, so they shared the key `EFT AUTOMATED`. When that rule was last set to Tuition, the next $500 transfer was silently filed as tuition. Contoso Bank has the same problem in a worse form: `PURCHASE 1205 ...` would key on the purchase date, so every card purchase made on the same day would share one rule.
+
+Fix: strip known prefixes (`NOISE_PREFIXES`) before taking the key. A side benefit is that the same merchant now gets the same key at both banks (`UBER *TRIP`), so rules learned on one account carry over to the other.
+
+Some transactions have no meaningful merchant at all. A Zelle payment's category depends on its memo, not on who received it, so `normalize_description` returns `None` and no rule is ever saved for it. The same goes for a deliberate "I don't know yet" answer: choosing `To Investigate` never saves a rule, or one odd transaction would send every future one from that merchant there too.
+
+## A transfer is not spending, on either side
+
+Money moved from Northwind Federal to Contoso Bank shows up twice: as money going out of one account and money coming into the other. While only Northwind Federal was ingested, counting the outgoing transfer as spending was the best available approximation. Once the Contoso Bank purchases are ingested too, the real spending is those purchases. Counting the transfer as well would count the same money twice.
+
+So both sides are labeled `Account Transfer` and left out of every spending total. A simple sanity check: across all accounts, `Account Transfer` amounts should sum to zero ($2,210 out of Northwind Federal, $2,210 into Contoso Bank). If they don't, one side of a transfer is missing or mislabeled. That check is how the $500 transfer mislabeled as tuition was found.
+
+The switch has to happen for every month at once. Excluding the transfers before the Contoso Bank purchases are ingested understates spending, and counting both overstates it.
+
+## Reconcile a parsed statement against its own summary
+
+Bank statements print a beginning and ending balance. If the parsed transactions don't sum to `ending - beginning`, a line was missed or misread. `ContosoBankStatementParser` checks this on every file, which turns "I hope the regex caught everything" into a verified fact for each statement.
+
+What the check can't catch: a transaction that is parsed correctly but then dropped later. Contoso Bank statements have no running balance, so two genuinely separate purchases with the same date, description and amount get the same `dedup_hash`, and `INSERT OR IGNORE` keeps only the first. The parser's sum still adds up because it saw both. That's why `ingest` separately warns when one statement contains identical transactions. Each check covers a different stage of the pipeline.
+
+## Whitelist continuation lines instead of "anything that isn't a transaction"
+
+Some Contoso Bank transactions spill onto a second line: a reference number, `RECURRING`, or `INTERNATIONAL TRANSACTION FEE`. The tempting rule is "any line after a transaction that isn't itself a transaction belongs to it." But page footers, "continued on the next page" and ads also follow transaction lines, and gluing those on would quietly corrupt descriptions, and with them the merchant keys and dedup hashes. The parser only joins lines that match a known continuation shape (`CONTINUATION`). If a new shape appears, the worst outcome is a description that's missing a few words, rather than one with junk text glued on.
