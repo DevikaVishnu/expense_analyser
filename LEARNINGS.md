@@ -136,3 +136,17 @@ Suggestions only ever pick categories the user already has, so accepting one can
 `AMAZON MKTPL*NM4EW9IV0` and `AMAZON MKTPL*BI8YD85X0` are the same merchant with different order numbers. Before order ids were stripped, every Amazon order was a "new merchant" with its own rule: 23 Amazon rules, and a question for every order. `normalize_description` now replaces ids inside a token with `*` (and store numbers like `#11` with `#`).
 
 It *replaces* rather than removes them on purpose. The key is the first two tokens, so deleting a token would shift a different word into the key and change it. Because the token count stays the same, the same cleanup can be applied to keys that were already saved (`clean_merchant_key`), which re-keyed the existing rules without needing the original descriptions.
+
+## Suggested vs confirmed: make review optional, not a gate
+
+The first version of suggestions still blocked on the user: nothing was categorized until someone sat down and answered. Now import applies suggestions straight away with `category_status = "suggested"`. They count in every total immediately, so the dashboard is useful the moment statements are imported. Review becomes a quality check you can do whenever you like, rather than a step you must finish first.
+
+Three rules keep this honest:
+
+- **A suggestion never creates a merchant rule.** Only a confirmation does. Otherwise an unchecked guess would quietly turn into "your" rule and be applied forever.
+- **Rules and income are confirmed, not suggested.** A rule is a decision the user already made, so asking again would be noise.
+- **Old data is upgraded on open.** `_add_category_status_column` adds the column to databases created before it existed and marks everything already categorized as confirmed, since a person chose those.
+
+## Grid columns need `minmax(0, 1fr)` to shrink
+
+A CSS grid track sized `1fr` can't shrink below its content's minimum width. A long unbreakable line (a statement description with `white-space: nowrap`) made the first column wider than the screen and pushed the category picker and Confirm button out of view. `minmax(0, 1fr)` (plus `min-width: 0` on the grid item) lets the column shrink, so `text-overflow: ellipsis` gets a chance to work. This only showed up with real, long descriptions, and it was caught by driving the page in a real browser and looking at a screenshot rather than by the API tests.

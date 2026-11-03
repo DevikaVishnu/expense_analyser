@@ -37,13 +37,20 @@ pip install -r requirements.txt
 pytest
 ```
 
-Put statement PDFs under `expense_reports/` (see [Folder convention](#folder-convention-for-statements)), then:
+Put statement PDFs under `expense_reports/` (see [Folder convention](#folder-convention-for-statements)), then start the dashboard:
 
 ```bash
-python3 -m expense_analyser.ingest           # 1. parse PDFs into expenses.db
-python3 -m expense_analyser.categorization   # 2. categorize anything new
+uvicorn expense_analyser.api:app --reload
+```
+
+Open <http://127.0.0.1:8000/> and click **Import statements**. New transactions are categorized straight away: by your merchant rules where you have them, and with a suggested category where the app can make a good guess. Your spending is visible immediately. **Needs review** lists what the app guessed or couldn't place, one row per merchant; confirm the suggestions with one click, or pick a category yourself. Each answer becomes a rule, so the next import needs fewer.
+
+Everything also works from the terminal:
+
+```bash
+python3 -m expense_analyser.ingest           # 1. parse new PDFs and auto-categorize them
+python3 -m expense_analyser.categorization   # 2. review suggestions and anything uncategorized
 python3 -m expense_analyser.reporting        # 3. terminal + CSV reports
-uvicorn expense_analyser.api:app --reload    # 4. or open the web dashboard
 ```
 
 The dashboard runs at <http://127.0.0.1:8000/>, and interactive API docs are at <http://127.0.0.1:8000/docs>.
@@ -103,6 +110,8 @@ uvicorn expense_analyser.api:app --reload
 
 The dashboard has a month sidebar, KPI tiles (total spend, transaction count, top category), a category breakdown with percentage bars, a drill-down into grouped categories, and a transaction table. Clicking a transaction's category pill reassigns it live, and the change updates the merchant rule the same way the CLI does.
 
+**Import statements** (top right) loads any new PDFs from the statements folder and categorizes them. **Needs review** (top of the sidebar, with a count) lists every merchant whose transactions are uncategorized or carry an unconfirmed suggestion. Each row shows a few sample transactions, the suggested category with the reason for it (less certain ones are flagged "Worth a check"), a category picker, and a Confirm button. **Confirm all suggestions** accepts every pre-filled row at once. Choose **+ New category…** in the picker to create one.
+
 ## Architecture
 
 ```
@@ -143,6 +152,9 @@ All amounts are returned as integer cents. Formatting is left to the client.
 | `GET /api/months/{month}/categories/{group}` | A group's real sub-categories for that month (empty for an ordinary category) |
 | `GET /api/months/{month}/transactions` | That month's transactions |
 | `PATCH /api/transactions/{transaction_id}` | Updates a transaction's category and its merchant rule |
+| `GET /api/review` | Transactions waiting for review, grouped by merchant, each with its suggested category (if any) and the reason for it |
+| `POST /api/review/confirm` | Confirms one or more `{transaction_ids, category}` decisions and saves them as merchant rules. Checks every id before writing anything. |
+| `POST /api/import` | Ingests new statement PDFs from the statements folder (`EXPENSE_REPORTS_DIR`, default `expense_reports`), then auto-categorizes |
 
 ### Folder convention for statements
 
@@ -174,7 +186,8 @@ One real account can have PDFs in more than one layout, such as a mailed stateme
 - Categorization CLI with learned merchant rules, suggested categories, merchant grouping, one-step bulk accept, and review modes
 - Spend reports (terminal and CSV)
 - FastAPI backend: months, categories, group breakdowns, transactions, live category updates
-- Web dashboard: KPI tiles, category breakdown, group drill-down, live category reassignment, dark mode
+- Web dashboard: statement import, a Needs review screen with one-click confirmation, KPI tiles, category breakdown, group drill-down, live category reassignment, dark mode
+- Suggested categories are counted in totals right away and marked (dashed outline) until confirmed
 - Interactive architecture diagram linked to the source
 
 ## Roadmap
