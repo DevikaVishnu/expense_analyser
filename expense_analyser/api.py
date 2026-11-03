@@ -5,13 +5,14 @@ Point at a non-default database with the EXPENSE_DB_PATH env var.
 """
 
 import os
+from datetime import date
 from pathlib import Path
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from contextlib import asynccontextmanager
 
 from expense_analyser.categorization import (
@@ -19,13 +20,20 @@ from expense_analyser.categorization import (
     NOT_SPENDING_CATEGORIES,
     SEPARATE_CATEGORIES,
     _known_categories,
+    auto_categorize,
+    confirm_category,
+    review_groups,
     save_merchant_rule,
 )
+from expense_analyser.ingest import ingest_all
+from expense_analyser.parsers.base import StatementParser
+from expense_analyser.parsers.registry import PARSER_REGISTRY
 from expense_analyser.models import Transaction
 from expense_analyser.reporting import _apply_category_groups, _monthly_breakdown
 from expense_analyser.storage import TransactionRepository
 
 DB_PATH = os.environ.get("EXPENSE_DB_PATH", "expenses.db")
+EXPENSE_REPORTS_DIR = os.environ.get("EXPENSE_REPORTS_DIR", "expense_reports")
 STATIC_DIR = Path(__file__).parent / "static"
 
 @asynccontextmanager
@@ -53,6 +61,56 @@ class CategoryTotal(BaseModel):
 
 class UpdateCategoryRequest(BaseModel):
     category: str
+
+
+class ReviewTransaction(BaseModel):
+    id: UUID
+    transaction_date: date
+    description: str
+    amount: int
+
+
+class SuggestionOut(BaseModel):
+    category: str
+    confidence: str  # "high" or "medium"
+    reason: str
+
+
+class ReviewGroup(BaseModel):
+    key: str | None
+    label: str
+    total: int
+    transactions: list[ReviewTransaction]
+    suggestion: SuggestionOut | None
+
+
+class Decision(BaseModel):
+    transaction_ids: list[UUID] = Field(min_length=1)
+    category: str = Field(min_length=1)
+
+
+class ConfirmRequest(BaseModel):
+    decisions: list[Decision] = Field(min_length=1)
+
+
+class ConfirmResult(BaseModel):
+    confirmed: int
+
+
+class ImportResult(BaseModel):
+    added: int
+    income: int
+    from_rules: int
+    suggested: int
+    needs_review: int
+
+
+def get_expense_reports_dir() -> Path:
+    return Path(EXPENSE_REPORTS_DIR)
+
+
+def get_parser_registry() -> dict[str, type[StatementParser]]:
+    return PARSER_REGISTRY
 
 
 @app.get("/api/months", response_model=list[MonthSummary])
@@ -125,6 +183,58 @@ def update_transaction_category(
     save_merchant_rule(repo, txn.description, body.category)
 
     return repo.get_by_id(transaction_id)
+
+
+@app.get("/api/review", response_model=list[ReviewGroup])
+def list_review(repo: TransactionRepository = Depends(get_repo)) -> list[ReviewGroup]:
+    """Transactions waiting for review (uncategorized, or suggested but
+    not yet confirmed), one entry per merchant."""
+    return [
+        ReviewGroup(
+            key=group.key,
+            label=group.label,
+            total=group.total,
+            transactions=[
+                ReviewTransaction(
+                    id=t.id, transaction_date=t.transaction_date, description=t.description, amount=t.amount
+                )
+                for t in group.transactions
+            ],
+            suggestion=SuggestionOut(**vars(group.suggestion)) if group.suggestion else None,
+        )
+        for group in review_groups(repo)
+    ]
+
+
+@app.post("/api/review/confirm", response_model=ConfirmResult)
+def confirm_review(body: ConfirmRequest, repo: TransactionRepository = Depends(get_repo)) -> ConfirmResult:
+    """Confirm one or more decisions, each a category for a set of
+    transactions (normally one merchant). Also saves merchant rules, so
+    future imports apply them automatically. All ids are checked before
+    anything is written."""
+    resolved = []
+    for decision in body.decisions:
+        transactions = [repo.get_by_id(tid) for tid in decision.transaction_ids]
+        if any(t is None for t in transactions):
+            raise HTTPException(status_code=404, detail="Transaction not found")
+        resolved.append((transactions, decision.category.strip()))
+
+    confirmed = sum(confirm_category(repo, transactions, category) for transactions, category in resolved)
+    return ConfirmResult(confirmed=confirmed)
+
+
+@app.post("/api/import", response_model=ImportResult)
+def import_statements(
+    repo: TransactionRepository = Depends(get_repo),
+    expense_reports_dir: Path = Depends(get_expense_reports_dir),
+    registry: dict[str, type[StatementParser]] = Depends(get_parser_registry),
+) -> ImportResult:
+    """Ingest any new statement PDFs, then categorize what it can."""
+    if not expense_reports_dir.is_dir():
+        raise HTTPException(status_code=400, detail=f"Statements folder not found: {expense_reports_dir}")
+    added = ingest_all(expense_reports_dir, repo, registry=registry)
+    result = auto_categorize(repo)
+    return ImportResult(added=added, **vars(result))
 
 
 @app.get("/")

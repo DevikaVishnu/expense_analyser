@@ -190,3 +190,30 @@ def test_spend_by_category_for_month_filters_to_that_month_only():
     results = dict(repo.spend_by_category_for_month("2026-01"))
 
     assert results == {"Groceries": -500, "Eat Out": -300}
+
+def test_category_status_is_added_to_an_old_database_and_backfilled(tmp_path):
+    import sqlite3
+
+    db = tmp_path / "old.db"
+    con = sqlite3.connect(db)
+    con.execute(
+        "CREATE TABLE transactions (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, transaction_date TEXT NOT NULL,"
+        " description TEXT NOT NULL, amount INTEGER NOT NULL, currency TEXT NOT NULL, category TEXT,"
+        " balance INTEGER, source_file TEXT NOT NULL, dedup_hash TEXT NOT NULL UNIQUE, ingested_at TEXT NOT NULL)"
+    )
+    con.execute(
+        "INSERT INTO transactions VALUES ('00000000-0000-0000-0000-000000000001', 'a', '2026-01-01', 'X', -1,"
+        " 'USD', 'Groceries', NULL, 'f.pdf', 'h1', '2026-01-01T00:00:00')"
+    )
+    con.execute(
+        "INSERT INTO transactions VALUES ('00000000-0000-0000-0000-000000000002', 'a', '2026-01-01', 'Y', -1,"
+        " 'USD', NULL, NULL, 'f.pdf', 'h2', '2026-01-01T00:00:00')"
+    )
+    con.commit()
+    con.close()
+
+    repo = TransactionRepository(str(db))
+
+    statuses = {t.description: t.category_status for t in repo.fetch_all()}
+    assert statuses == {"X": "confirmed", "Y": None}
+    assert [t.description for t in repo.fetch_needs_review()] == ["Y"]

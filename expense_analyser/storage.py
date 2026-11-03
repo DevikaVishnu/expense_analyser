@@ -4,6 +4,9 @@ from uuid import UUID
 
 from expense_analyser.models import Transaction
 
+SUGGESTED = "suggested"
+CONFIRMED = "confirmed"
+
 
 class TransactionRepository:
     def __init__(self, db_path: str):
@@ -42,15 +45,29 @@ class TransactionRepository:
             )
             """
         )
+        self._add_category_status_column()
         self.connection.commit()
+
+    def _add_category_status_column(self) -> None:
+        """Upgrade databases created before category_status existed.
+        Everything categorized back then was decided by a person, so it
+        counts as confirmed."""
+        columns = {row[1] for row in self.connection.execute("PRAGMA table_info(transactions)")}
+        if "category_status" in columns:
+            return
+        self.connection.execute("ALTER TABLE transactions ADD COLUMN category_status TEXT")
+        self.connection.execute(
+            "UPDATE transactions SET category_status = ? WHERE category IS NOT NULL", (CONFIRMED,)
+        )
 
     def insert(self, txn: Transaction) -> bool:
         cursor = self.connection.execute(
             """
             INSERT OR IGNORE INTO transactions (
                 id, account_id, transaction_date, description, amount,
-                currency, category, balance, source_file, dedup_hash, ingested_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                currency, category, category_status, balance, source_file,
+                dedup_hash, ingested_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 str(txn.id),
@@ -60,6 +77,7 @@ class TransactionRepository:
                 txn.amount,
                 txn.currency,
                 txn.category,
+                txn.category_status or (CONFIRMED if txn.category else None),
                 txn.balance,
                 txn.source_file,
                 txn.dedup_hash,
@@ -74,6 +92,14 @@ class TransactionRepository:
 
     def fetch_uncategorized(self) -> list[Transaction]:
         return self._fetch("SELECT * FROM transactions WHERE category IS NULL")
+
+    def fetch_needs_review(self) -> list[Transaction]:
+        """Uncategorized, or categorized by a suggestion nobody has
+        checked yet."""
+        return self._fetch(
+            "SELECT * FROM transactions WHERE category IS NULL OR category_status = ? ORDER BY transaction_date",
+            (SUGGESTED,),
+        )
 
     def search_by_description(self, search_term: str) -> list[Transaction]:
         return self._fetch(
@@ -111,9 +137,19 @@ class TransactionRepository:
         return [self._row_to_transaction(dict(zip(columns, row))) for row in cursor.fetchall()]
 
     def update_category(self, transaction_id: UUID, category: str) -> None:
+        """A decided category: by the user, or by one of their rules."""
         self.connection.execute(
-            "UPDATE transactions SET category = ? WHERE id = ?",
-            (category, str(transaction_id)),
+            "UPDATE transactions SET category = ?, category_status = ? WHERE id = ?",
+            (category, CONFIRMED, str(transaction_id)),
+        )
+        self.connection.commit()
+
+    def suggest_category(self, transaction_id: UUID, category: str) -> None:
+        """A guess: counted in reports right away, but listed for review
+        until confirmed."""
+        self.connection.execute(
+            "UPDATE transactions SET category = ?, category_status = ? WHERE id = ?",
+            (category, SUGGESTED, str(transaction_id)),
         )
         self.connection.commit()
 
@@ -191,6 +227,7 @@ class TransactionRepository:
             amount=row["amount"],
             currency=row["currency"],
             category=row["category"],
+            category_status=row.get("category_status"),
             balance=row["balance"],
             source_file=row["source_file"],
             dedup_hash=row["dedup_hash"],

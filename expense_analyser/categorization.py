@@ -10,8 +10,8 @@ from dataclasses import dataclass
 
 from expense_analyser.formatting import format_amount
 from expense_analyser.models import Transaction
-from expense_analyser.storage import TransactionRepository
-from expense_analyser.suggestions import HIGH, Suggestion, suggest
+from expense_analyser.storage import SUGGESTED, TransactionRepository
+from expense_analyser.suggestions import HIGH, MEDIUM, Suggestion, suggest
 
 DEFAULT_DB_PATH = "expenses.db"
 
@@ -195,7 +195,7 @@ def categorize_interactively(repo: TransactionRepository) -> None:
     Every answer saves a merchant rule (except for Zelle and To
     Investigate), so the same merchant isn't asked about again.
     """
-    uncategorized = repo.fetch_uncategorized()
+    uncategorized = repo.fetch_needs_review()
 
     if not uncategorized:
         print("No uncategorized transactions.")
@@ -203,12 +203,7 @@ def categorize_interactively(repo: TransactionRepository) -> None:
 
     known_categories = _known_categories(repo)
     income_count, auto_applied_count, remaining = _apply_automatic(repo, uncategorized)
-
-    rules = repo.get_all_merchant_rules()
-    groups = group_by_merchant(remaining)
-    for group in groups:
-        first = group.transactions[0]
-        group.suggestion = suggest(first.description, group.key, rules, set(known_categories))
+    groups = _groups_with_suggestions(repo, remaining, known_categories)
 
     accepted, to_ask = _review_suggestions(groups)
     accepted_count = sum(_apply_to_group(repo, g, g.suggestion.category) for g in accepted)
@@ -224,8 +219,72 @@ def categorize_interactively(repo: TransactionRepository) -> None:
     )
 
 
+@dataclass
+class AutoCategorizeResult:
+    income: int
+    from_rules: int
+    suggested: int
+    needs_review: int
+
+
+def auto_categorize(repo: TransactionRepository) -> AutoCategorizeResult:
+    """Categorize new transactions without asking anything. Runs after
+    every import.
+
+    Income and merchants with a rule are decided outright (confirmed).
+    Anything with a suggestion gets that category straight away, so it
+    counts in reports immediately, but stays marked as suggested until
+    the user confirms it on the review screen. The rest stays
+    uncategorized, also waiting for review.
+    """
+    income, from_rules, remaining = _apply_automatic(repo, repo.fetch_uncategorized(), verbose=False)
+    suggested = 0
+    for group in _groups_with_suggestions(repo, remaining, _known_categories(repo)):
+        if group.suggestion is None:
+            continue
+        for txn in group.transactions:
+            repo.suggest_category(txn.id, group.suggestion.category)
+            suggested += 1
+    return AutoCategorizeResult(income, from_rules, suggested, len(repo.fetch_needs_review()))
+
+
+def review_groups(repo: TransactionRepository) -> list[MerchantGroup]:
+    """Everything waiting for review, grouped by merchant, each with
+    its suggestion (if any). Read-only."""
+    return _groups_with_suggestions(repo, repo.fetch_needs_review(), _known_categories(repo))
+
+
+def confirm_category(repo: TransactionRepository, transactions: list[Transaction], category: str) -> int:
+    """The user's decision for a set of transactions (normally one
+    merchant group): confirm the category and remember it as a rule."""
+    if not transactions:
+        return 0
+    return _apply_to_group(repo, MerchantGroup(normalize_description(transactions[0].description), transactions), category)
+
+
+def _groups_with_suggestions(
+    repo: TransactionRepository, transactions: list[Transaction], known_categories: list[str]
+) -> list[MerchantGroup]:
+    rules = repo.get_all_merchant_rules()
+    groups = group_by_merchant(transactions)
+    for group in groups:
+        first = group.transactions[0]
+        fresh = suggest(first.description, group.key, rules, set(known_categories))
+        if first.category_status == SUGGESTED and first.category:
+            # Already suggested at import time, and that's what reports
+            # count, so show the same category, with a fresh reason if
+            # the reasoning still holds.
+            if fresh is not None and fresh.category == first.category:
+                group.suggestion = fresh
+            else:
+                group.suggestion = Suggestion(first.category, MEDIUM, "suggested when imported")
+        else:
+            group.suggestion = fresh
+    return groups
+
+
 def _apply_automatic(
-    repo: TransactionRepository, transactions: list[Transaction]
+    repo: TransactionRepository, transactions: list[Transaction], verbose: bool = True
 ) -> tuple[int, int, list[Transaction]]:
     """Label income and known merchants. Returns (income_count,
     auto_applied_count, transactions still needing a decision)."""
@@ -244,7 +303,8 @@ def _apply_automatic(
         if rule:
             repo.update_category(txn.id, rule)
             auto_applied_count += 1
-            print(f"{txn.transaction_date} | {format_amount(txn.amount)} | {txn.description} -> {rule} (auto)")
+            if verbose:
+                print(f"{txn.transaction_date} | {format_amount(txn.amount)} | {txn.description} -> {rule} (auto)")
             continue
 
         remaining.append(txn)

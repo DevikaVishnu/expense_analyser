@@ -3,6 +3,7 @@ import tomllib
 from collections import defaultdict
 from pathlib import Path
 
+from expense_analyser.categorization import auto_categorize
 from expense_analyser.formatting import format_amount
 from expense_analyser.models import Transaction
 from expense_analyser.parsers.base import StatementParser
@@ -54,7 +55,10 @@ def ingest_all(
     expense_reports_dir: Path,
     repo: TransactionRepository,
     registry: dict[str, type[StatementParser]] = PARSER_REGISTRY,
-) -> None:
+) -> int:
+    """Parse every statement under expense_reports_dir and store new
+    transactions. Returns how many were new."""
+    total_new = 0
     aliases = load_folder_aliases(expense_reports_dir)
 
     for account_dir in sorted(expense_reports_dir.iterdir()):
@@ -82,7 +86,10 @@ def ingest_all(
                 transactions = parser.parse(pdf_path)
                 warn_about_identical_transactions(transactions, pdf_path.name)
                 new_count = sum(1 for txn in transactions if repo.insert(txn))
+                total_new += new_count
                 print(f"{pdf_path.name}: {len(transactions)} parsed, {new_count} new")
+
+    return total_new
 
 
 def main() -> None:
@@ -102,7 +109,17 @@ def main() -> None:
     args = arg_parser.parse_args()
 
     repo = TransactionRepository(args.db_path)
-    ingest_all(Path(args.expense_reports_dir), repo)
+    added = ingest_all(Path(args.expense_reports_dir), repo)
+    result = auto_categorize(repo)
+    print(
+        f"\n{added} new transaction(s). Categorized {result.income} income and "
+        f"{result.from_rules} from your merchant rules; suggested a category for {result.suggested}."
+    )
+    if result.needs_review:
+        print(
+            f"{result.needs_review} transaction(s) waiting for review: open the dashboard's Review "
+            f"screen, or run python3 -m expense_analyser.categorization"
+        )
 
 
 if __name__ == "__main__":

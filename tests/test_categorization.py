@@ -666,3 +666,42 @@ def test_clean_merchant_key_matches_normalizing_the_full_description():
     old_rule_key = "LYFT *1"  # saved before ids were stripped
     assert clean_merchant_key(old_rule_key) == normalize_description("LYFT *1 RIDE SAT 4PM")
     assert clean_merchant_key(clean_merchant_key(old_rule_key)) == clean_merchant_key(old_rule_key)
+
+
+# --- auto_categorize (runs after every import) ---
+
+
+def test_auto_categorize_confirms_rules_and_income_and_suggests_the_rest():
+    from expense_analyser.categorization import auto_categorize
+
+    repo = TransactionRepository(":memory:")
+    repo.set_merchant_rule("UBER *TRIP", "Uber")
+    repo.insert(_make_transaction(description="UBER *TRIP 706 MISSION ST"))
+    repo.insert(_make_transaction(description="DEPOSIT Incoming Wire", amount=1000))
+    repo.insert(_make_transaction(description="CHECKCARD 1010 CVS/PHARMACY #1"))
+    repo.insert(_make_transaction(description="MYSTERY SHOP 9"))
+
+    result = auto_categorize(repo)
+
+    assert (result.income, result.from_rules, result.suggested, result.needs_review) == (1, 1, 1, 2)
+    by_desc = {t.description.split()[0]: (t.category, t.category_status) for t in repo.fetch_all()}
+    assert by_desc["UBER"] == ("Uber", "confirmed")
+    assert by_desc["DEPOSIT"] == (INCOME_CATEGORY, "confirmed")
+    assert by_desc["CHECKCARD"] == ("Medicines", "suggested")
+    assert by_desc["MYSTERY"] == (None, None)
+    assert repo.get_all_merchant_rules() == {"UBER *TRIP": "Uber"}  # suggestions save no rules
+
+
+def test_cli_lists_import_time_suggestions_for_confirmation():
+    from expense_analyser.categorization import auto_categorize
+
+    repo = TransactionRepository(":memory:")
+    repo.insert(_make_transaction(description="CHECKCARD 1010 CVS/PHARMACY #1"))
+    auto_categorize(repo)
+
+    with patch("builtins.input", lambda prompt="": ""):
+        categorize_interactively(repo)
+
+    txn = repo.fetch_all()[0]
+    assert (txn.category, txn.category_status) == ("Medicines", "confirmed")
+    assert repo.get_merchant_rule("CVS/PHARMACY #") == "Medicines"

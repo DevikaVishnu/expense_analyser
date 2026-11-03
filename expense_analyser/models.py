@@ -12,6 +12,10 @@ class Transaction(BaseModel):
     amount: int
     currency: str
     category: str | None = None
+    # None while uncategorized; SUGGESTED when the app guessed and the
+    # user hasn't checked yet; CONFIRMED once a person (or one of their
+    # merchant rules) decided. Not part of the dedup hash.
+    category_status: str | None = None
     balance: int | None = None
     source_file: str
     ingested_at: datetime = Field(default_factory=datetime.now)

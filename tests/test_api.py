@@ -154,3 +154,111 @@ def test_update_transaction_category_404_for_unknown_id():
     response = _client_with_repo(repo).patch(f"/api/transactions/{uuid4()}", json={"category": "Uber"})
 
     assert response.status_code == 404
+
+# --- review and import ---
+
+
+def test_review_lists_groups_with_suggestions():
+    repo = TransactionRepository(":memory:")
+    repo.set_merchant_rule("STARBUCKS LIBRAR", "Eat Out")
+    repo.insert(_make_transaction(description="CHECKCARD 0821 STARBUCKS COFFEE TOKYO", transaction_date=date(2026, 1, 1)))
+    repo.insert(_make_transaction(description="CHECKCARD 0822 STARBUCKS COFFEE TOKYO", transaction_date=date(2026, 1, 2)))
+    repo.insert(_make_transaction(description="MYSTERY SHOP 9", amount=-700))
+    client = _client_with_repo(repo)
+
+    groups = client.get("/api/review").json()
+
+    assert [g["label"] for g in groups] == ["STARBUCKS COFFEE", "MYSTERY SHOP"]
+    assert len(groups[0]["transactions"]) == 2
+    assert groups[0]["suggestion"]["category"] == "Eat Out"
+    assert groups[0]["suggestion"]["confidence"] == "high"
+    assert groups[1]["suggestion"] is None
+    assert groups[1]["total"] == -700
+
+
+def test_confirm_sets_category_saves_rule_and_clears_review():
+    repo = TransactionRepository(":memory:")
+    txn = _make_transaction(description="MYSTERY SHOP 9")
+    repo.insert(txn)
+    client = _client_with_repo(repo)
+
+    response = client.post(
+        "/api/review/confirm", json={"decisions": [{"transaction_ids": [str(txn.id)], "category": "Gifts"}]}
+    )
+
+    assert response.json() == {"confirmed": 1}
+    stored = repo.get_by_id(txn.id)
+    assert (stored.category, stored.category_status) == ("Gifts", "confirmed")
+    assert repo.get_merchant_rule("MYSTERY SHOP") == "Gifts"
+    assert client.get("/api/review").json() == []
+
+
+def test_confirm_with_unknown_id_changes_nothing():
+    repo = TransactionRepository(":memory:")
+    txn = _make_transaction(description="MYSTERY SHOP 9")
+    repo.insert(txn)
+    client = _client_with_repo(repo)
+
+    response = client.post(
+        "/api/review/confirm",
+        json={
+            "decisions": [
+                {"transaction_ids": [str(txn.id)], "category": "Gifts"},
+                {"transaction_ids": [str(uuid4())], "category": "Gifts"},
+            ]
+        },
+    )
+
+    assert response.status_code == 404
+    assert repo.get_by_id(txn.id).category is None
+
+
+def test_confirm_rejects_empty_category():
+    repo = TransactionRepository(":memory:")
+    txn = _make_transaction()
+    repo.insert(txn)
+    client = _client_with_repo(repo)
+
+    response = client.post("/api/review/confirm", json={"decisions": [{"transaction_ids": [str(txn.id)], "category": ""}]})
+
+    assert response.status_code == 422
+
+
+def test_suggested_transactions_count_in_spending_before_confirmation():
+    repo = TransactionRepository(":memory:")
+    txn = _make_transaction(description="CHECKCARD 1010 CVS/PHARMACY #1", amount=-900)
+    repo.insert(txn)
+    repo.suggest_category(txn.id, "Medicines")
+    client = _client_with_repo(repo)
+
+    categories = client.get("/api/months/2026-01/categories").json()
+
+    assert {"category": "Medicines", "total": -900} in categories
+    assert client.get("/api/review").json()[0]["suggestion"]["category"] == "Medicines"
+
+
+def test_import_ingests_and_auto_categorizes(tmp_path):
+    from expense_analyser.api import get_expense_reports_dir, get_parser_registry
+    from tests.test_ingest import FakeParser, _make_statement_folder
+
+    _make_statement_folder(tmp_path, "FakeAccount", "fake_doctype", "statement.pdf")
+    repo = TransactionRepository(":memory:")
+    client = _client_with_repo(repo)
+    app.dependency_overrides[get_expense_reports_dir] = lambda: tmp_path
+    app.dependency_overrides[get_parser_registry] = lambda: {"FakeAccount/fake_doctype": FakeParser}
+
+    result = client.post("/api/import").json()
+    second = client.post("/api/import").json()
+
+    assert result["added"] == 1
+    assert second["added"] == 0
+    assert result["needs_review"] == 1  # "Fake transaction" has no rule or suggestion
+
+
+def test_import_reports_missing_folder(tmp_path):
+    from expense_analyser.api import get_expense_reports_dir
+
+    client = _client_with_repo(TransactionRepository(":memory:"))
+    app.dependency_overrides[get_expense_reports_dir] = lambda: tmp_path / "nope"
+
+    assert client.post("/api/import").status_code == 400
