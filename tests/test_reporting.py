@@ -111,12 +111,12 @@ def test_monthly_breakdown_excludes_income_from_expenditure():
 def test_monthly_breakdown_moves_separate_categories_out_of_expenditure():
     repo = TransactionRepository(":memory:")
     repo.insert(_make_transaction(transaction_date=date(2026, 1, 5), amount=-500, category="Groceries"))
-    repo.insert(_make_transaction(transaction_date=date(2026, 1, 10), amount=-1190069, category="Tuition"))
+    repo.insert(_make_transaction(transaction_date=date(2026, 1, 10), amount=-1190069, category="University Payments"))
 
     expenditure, separate = _monthly_breakdown(repo)
 
     assert expenditure["2026-01"] == -500
-    assert separate["2026-01"] == {"Tuition": -1190069}
+    assert separate["2026-01"] == {"University Payments": -1190069}
 
 
 def test_monthly_breakdown_includes_regular_categories():
@@ -132,28 +132,28 @@ def test_monthly_breakdown_includes_regular_categories():
 def test_print_spend_by_month_shows_separate_category_total(capsys):
     repo = TransactionRepository(":memory:")
     repo.insert(_make_transaction(transaction_date=date(2026, 1, 5), amount=-500, category="Groceries"))
-    repo.insert(_make_transaction(transaction_date=date(2026, 1, 10), amount=-1190069, category="Tuition"))
+    repo.insert(_make_transaction(transaction_date=date(2026, 1, 10), amount=-1190069, category="University Payments"))
 
     print_spend_by_month(repo)
 
     out = capsys.readouterr().out
     assert "-$5.00" in out
-    assert "Tuition: -$11900.69" in out
+    assert "University Payments: -$11900.69" in out
 
 
 def test_print_spend_by_category_still_shows_income_and_separate_categories(capsys):
     # The per-category breakdown is unaffected by the expenditure
-    # exclusion — Income and Tuition still appear as their own
+    # exclusion — Income and University Payments still appear as their own
     # rows there, just not folded into the monthly headline total.
     repo = TransactionRepository(":memory:")
     repo.insert(_make_transaction(transaction_date=date(2026, 1, 5), amount=265000, category=INCOME_CATEGORY))
-    repo.insert(_make_transaction(transaction_date=date(2026, 1, 10), amount=-1190069, category="Tuition"))
+    repo.insert(_make_transaction(transaction_date=date(2026, 1, 10), amount=-1190069, category="University Payments"))
 
     print_spend_by_category(repo)
 
     out = capsys.readouterr().out
     assert INCOME_CATEGORY in out
-    assert "Tuition" in out
+    assert "University Payments" in out
 
 
 def test_print_spend_by_month_and_category_prints_month_header_once_per_month(capsys):

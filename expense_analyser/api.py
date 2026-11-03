@@ -165,7 +165,7 @@ def list_month_categories(
     month: str, repo: TransactionRepository = Depends(get_repo)
 ) -> list[CategoryTotal]:
     # Chart-only: excludes Income (not spend) and SEPARATE_CATEGORIES
-    # (Tuition etc — real spend, but skews the chart). Still shown
+    # (University Payments etc — real spend, but skews the chart). Still shown
     # everywhere else (hero figure, CLI reports, review_category).
     excluded = {*NOT_SPENDING_CATEGORIES, *SEPARATE_CATEGORIES}
     return [

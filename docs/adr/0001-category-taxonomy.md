@@ -46,7 +46,7 @@ Starting taxonomy, a cut-down version of Plaid's *Personal Finance Categories* (
 | spending | Education | Courses |
 | spending | Other | Miscellaneous |
 | spending | Other | To Investigate |
-| separate | Education | Tuition |
+| separate | Education | University Payments |
 | income | Income | Income |
 | transfer | Transfers | Account Transfer |
 
@@ -79,7 +79,7 @@ A one-off migration script rewrites both `transactions.category` and `merchant_r
 | Shopping | In-store (check these 4 transactions by hand) |
 | Gifts | Gifts |
 | Miscellaneous | Miscellaneous (then review all 29 of them) |
-| (university name) | Tuition |
+| (university name) | University Payments |
 | Income | Income |
 | Contoso Bank Expenses | Account Transfer, but only once Contoso Bank statements are ingested for every month (see below) |
 

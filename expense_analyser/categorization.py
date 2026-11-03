@@ -70,7 +70,7 @@ def _group_for_category(category: str) -> str:
 # Real spend, but excluded from the headline expenditure total — large
 # one-off payments (tuition) that'd swamp normal month-to-month
 # comparisons. Still shown as their own line elsewhere.
-SEPARATE_CATEGORIES = ["Tuition"]
+SEPARATE_CATEGORIES = ["University Payments"]
 
 
 def _known_categories(repo: TransactionRepository) -> list[str]:
@@ -481,7 +481,7 @@ def _review_transactions(
     review_month just relabels in place since the month never changes.
 
     exclude_from_total (e.g. Income) drops out of the total silently;
-    separate_totals_for (e.g. Tuition) drops out too but gets its
+    separate_totals_for (e.g. University Payments) drops out too but gets its
     own printed value. Nothing disappears from the list either way —
     only from the headline number.
     """
@@ -564,7 +564,7 @@ def _review_transactions(
 def review_month(repo: TransactionRepository, month: str) -> None:
     """Show the total expenditure and every individual transaction for
     month ("YYYY-MM"), same expenditure definition as the reports —
-    Income excluded, Tuition called out separately but still
+    Income excluded, University Payments called out separately but still
     visible in the list.
     """
     _review_transactions(

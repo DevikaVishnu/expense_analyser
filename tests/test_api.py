@@ -37,13 +37,13 @@ def _clear_dependency_overrides():
 def test_list_months_returns_expenditure_and_separate_totals():
     repo = TransactionRepository(":memory:")
     repo.insert(_make_transaction(transaction_date=date(2026, 1, 5), amount=-500, category="Groceries"))
-    repo.insert(_make_transaction(transaction_date=date(2026, 1, 10), amount=-1190069, category="Tuition"))
+    repo.insert(_make_transaction(transaction_date=date(2026, 1, 10), amount=-1190069, category="University Payments"))
 
     response = _client_with_repo(repo).get("/api/months")
 
     assert response.status_code == 200
     assert response.json() == [
-        {"month": "2026-01", "expenditure": -500, "separate_totals": {"Tuition": -1190069}}
+        {"month": "2026-01", "expenditure": -500, "separate_totals": {"University Payments": -1190069}}
     ]
 
 
@@ -93,7 +93,7 @@ def test_list_month_categories_excludes_income():
 def test_list_month_categories_excludes_separate_categories():
     repo = TransactionRepository(":memory:")
     repo.insert(_make_transaction(transaction_date=date(2026, 1, 5), amount=-500, category="Groceries"))
-    repo.insert(_make_transaction(transaction_date=date(2026, 1, 10), amount=-1190069, category="Tuition"))
+    repo.insert(_make_transaction(transaction_date=date(2026, 1, 10), amount=-1190069, category="University Payments"))
 
     response = _client_with_repo(repo).get("/api/months/2026-01/categories")
 

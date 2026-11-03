@@ -161,13 +161,22 @@ function renderKpis() {
     deltaEl.textContent = "First month tracked";
   }
 
+  // Large one-off payments (university payments, trips): always visible
+  // in their own tile, never mixed into Total spend or the comparison.
   const separateEntries = Object.entries(cur.separate_totals || {});
-  if (separateEntries.length > 0) {
-    const extra = document.createElement("div");
-    extra.className = "mono";
-    extra.style.marginTop = "3px";
-    extra.textContent = separateEntries.map(([cat, total]) => `${cat}: ${formatMoney(total)}`).join(", ");
-    deltaEl.appendChild(extra);
+  const separateTotal = separateEntries.reduce((sum, [, total]) => sum + total, 0);
+  document.getElementById("k-sep").textContent = formatMoney(separateTotal);
+  const sepSub = document.getElementById("k-sep-sub");
+  sepSub.textContent = "";
+  if (separateEntries.length === 0) {
+    sepSub.textContent = "nothing this month";
+  } else {
+    separateEntries.forEach(([label, total]) => {
+      const line = document.createElement("div");
+      line.className = "mono";
+      line.textContent = `${label.replace(/^Trip: /, "Trip · ")} ${formatMoney(total)}`;
+      sepSub.appendChild(line);
+    });
   }
 
   document.getElementById("k-tx").textContent = regularTransactions().length;
@@ -238,7 +247,7 @@ function renderCategories() {
   renderSeparateSpending(body);
 }
 
-// Tuition and trips are real spending but left out of the regular total
+// University Payments and trips are real spending but left out of the regular total
 // and the chart above, so one big payment doesn't swamp everything else.
 // They're listed here so they're still easy to find.
 function renderSeparateSpending(body) {

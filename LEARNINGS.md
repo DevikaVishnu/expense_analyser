@@ -97,7 +97,7 @@ Three ways to check a workflow is actually correct, in increasing order of confi
 3. Push it and watch the Actions tab. The only real ground truth — GitHub validates the YAML itself (a malformed file shows "Invalid workflow file" instead of running), and a valid one gives a genuine pass/fail from an actual run, not a simulation.
 ## Merchant-key collisions come from boilerplate prefixes
 
-A merchant rule is keyed on the first two words of a description. That works until the first words describe *how* the money moved instead of *who* got it. On Northwind Federal, both transfers to Contoso Bank and tuition payments start with `EFT AUTOMATED CLEARING`, so they shared the key `EFT AUTOMATED`. When that rule was last set to Tuition, the next $500 transfer was silently filed as tuition. Contoso Bank has the same problem in a worse form: `PURCHASE 1205 ...` would key on the purchase date, so every card purchase made on the same day would share one rule.
+A merchant rule is keyed on the first two words of a description. That works until the first words describe *how* the money moved instead of *who* got it. On Northwind Federal, both transfers to Contoso Bank and tuition payments start with `EFT AUTOMATED CLEARING`, so they shared the key `EFT AUTOMATED`. When that rule was last set to University Payments, the next $500 transfer was silently filed as tuition. Contoso Bank has the same problem in a worse form: `PURCHASE 1205 ...` would key on the purchase date, so every card purchase made on the same day would share one rule.
 
 Fix: strip known prefixes (`NOISE_PREFIXES`) before taking the key. A side benefit is that the same merchant now gets the same key at both banks (`UBER *TRIP`), so rules learned on one account carry over to the other.
 
@@ -153,7 +153,7 @@ A CSS grid track sized `1fr` can't shrink below its content's minimum width. A l
 
 ## A trip is a tag, not a category
 
-Holiday spending is still food, transport and shopping. Filing it all under one "Travel" category would answer "how much was the trip?" but lose "how much did I spend eating out?", and it would make August look like a month where you suddenly stopped buying groceries. So a trip is a second, independent label (`trip_id`): the category says *what* was bought, the trip says *why*. Reports split trip transactions out of regular spending (`spend_by_month_category_and_trip`) and show the trip as its own line, the same way Tuition is kept out of the headline number.
+Holiday spending is still food, transport and shopping. Filing it all under one "Travel" category would answer "how much was the trip?" but lose "how much did I spend eating out?", and it would make August look like a month where you suddenly stopped buying groceries. So a trip is a second, independent label (`trip_id`): the category says *what* was bought, the trip says *why*. Reports split trip transactions out of regular spending (`spend_by_month_category_and_trip`) and show the trip as its own line, the same way University Payments is kept out of the headline number.
 
 ## Use the purchase date, not the posting date
 

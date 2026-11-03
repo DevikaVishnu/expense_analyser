@@ -50,7 +50,7 @@ def test_proposal_leaves_out_regular_payments_income_and_refunds():
     repo = TransactionRepository(":memory:")
     repo.insert(_txn("LINKEDIN", category="Subscriptions"))
     repo.insert(_txn("TRANSFER", category="Account Transfer"))
-    repo.insert(_txn("TUITION", category="Tuition", amount=-100000))
+    repo.insert(_txn("TUITION", category="University Payments", amount=-100000))
     repo.insert(_txn("STUBHUB PAYOUT", amount=8100, category="Miscellaneous"))
     repo.insert(_txn("HOTEL", category="Travel"))
     repo.insert(_txn("MYSTERY"))

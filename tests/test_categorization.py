@@ -337,15 +337,15 @@ def test_review_month_total_excludes_income_and_separate_categories_but_still_li
     repo = TransactionRepository(":memory:")
     repo.insert(_make_transaction(transaction_date=date(2026, 1, 5), amount=-500, category="Groceries"))
     repo.insert(_make_transaction(transaction_date=date(2026, 1, 10), amount=265000, category=INCOME_CATEGORY))
-    repo.insert(_make_transaction(transaction_date=date(2026, 1, 15), amount=-1190069, category="Tuition"))
+    repo.insert(_make_transaction(transaction_date=date(2026, 1, 15), amount=-1190069, category="University Payments"))
 
     with patch("builtins.input", lambda prompt="": ""):
         review_month(repo, "2026-01")
 
     out = capsys.readouterr().out
-    assert "2026-01 total: -$5.00  (Tuition: -$11900.69)" in out
+    assert "2026-01 total: -$5.00  (University Payments: -$11900.69)" in out
     assert INCOME_CATEGORY in out
-    assert "Tuition" in out
+    assert "University Payments" in out
 
 
 def test_review_month_changes_category_by_number():
