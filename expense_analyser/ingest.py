@@ -1,12 +1,38 @@
 import argparse
+from collections import defaultdict
 from pathlib import Path
 
+from expense_analyser.formatting import format_amount
+from expense_analyser.models import Transaction
 from expense_analyser.parsers.base import StatementParser
 from expense_analyser.parsers.registry import PARSER_REGISTRY
 from expense_analyser.storage import TransactionRepository
 
 DEFAULT_DB_PATH = "expenses.db"
 DEFAULT_EXPENSE_REPORTS_DIR = "expense_reports"
+
+
+def find_identical_transactions(transactions: list[Transaction]) -> list[list[Transaction]]:
+    """Groups of transactions within one statement that share a dedup
+    hash. Only the first of each group can be stored (dedup_hash is
+    UNIQUE), so the rest would be silently dropped. Usually this means
+    two genuinely separate purchases, same place, day and amount, on a
+    statement with no running balance to tell them apart."""
+    by_hash: dict[str, list[Transaction]] = defaultdict(list)
+    for txn in transactions:
+        by_hash[txn.dedup_hash].append(txn)
+    return [group for group in by_hash.values() if len(group) > 1]
+
+
+def warn_about_identical_transactions(transactions: list[Transaction], source_file: str) -> None:
+    for group in find_identical_transactions(transactions):
+        txn = group[0]
+        print(
+            f"Warning: {source_file}: {len(group)} identical transactions "
+            f"({txn.transaction_date} | {format_amount(txn.amount)} | {txn.description}); "
+            f"only 1 will be stored. Check the statement and add the missing "
+            f"{len(group) - 1} by hand if they're real."
+        )
 
 
 def ingest_all(
@@ -36,6 +62,7 @@ def ingest_all(
                     continue
 
                 transactions = parser.parse(pdf_path)
+                warn_about_identical_transactions(transactions, pdf_path.name)
                 new_count = sum(1 for txn in transactions if repo.insert(txn))
                 print(f"{pdf_path.name}: {len(transactions)} parsed, {new_count} new")
 

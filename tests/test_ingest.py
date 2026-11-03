@@ -1,7 +1,7 @@
 from datetime import date
 from pathlib import Path
 
-from expense_analyser.ingest import ingest_all
+from expense_analyser.ingest import find_identical_transactions, ingest_all
 from expense_analyser.models import Transaction
 from expense_analyser.parsers.base import StatementParser
 from expense_analyser.storage import TransactionRepository
@@ -72,4 +72,42 @@ def test_ingest_all_handles_uppercase_pdf_extension(tmp_path):
 
     ingest_all(tmp_path, repo, registry=registry)
 
+    assert len(repo.fetch_all()) == 1
+
+def _txn(description: str, amount: int = -250) -> Transaction:
+    return Transaction(
+        account_id="FakeAccount",
+        transaction_date=date(2025, 1, 1),
+        description=description,
+        amount=amount,
+        currency="USD",
+        source_file="statement.pdf",
+    )
+
+
+def test_find_identical_transactions_flags_same_hash_within_a_statement():
+    fare = _txn("SUBWAY FARE")
+    groups = find_identical_transactions([fare, _txn("SUBWAY FARE"), _txn("COFFEE")])
+
+    assert len(groups) == 1
+    assert len(groups[0]) == 2
+    assert groups[0][0].description == "SUBWAY FARE"
+
+
+def test_find_identical_transactions_ignores_different_amounts():
+    assert find_identical_transactions([_txn("SUBWAY FARE", -250), _txn("SUBWAY FARE", -290)]) == []
+
+
+class DuplicatingParser(FakeParser):
+    def parse(self, pdf_path: Path) -> list[Transaction]:
+        return super().parse(pdf_path) * 2
+
+
+def test_ingest_all_warns_about_identical_transactions(tmp_path, capsys):
+    _make_statement_folder(tmp_path, "FakeAccount", "fake_doctype", "statement.pdf")
+    repo = TransactionRepository(":memory:")
+
+    ingest_all(tmp_path, repo, registry={"FakeAccount/fake_doctype": DuplicatingParser})
+
+    assert "2 identical transactions" in capsys.readouterr().out
     assert len(repo.fetch_all()) == 1
