@@ -235,6 +235,37 @@ function renderCategories() {
   }
   const max = Math.max(...monthCategories.map((c) => Math.abs(c.total)));
   monthCategories.forEach((c) => body.appendChild(renderCategoryRow(c, max)));
+  renderSeparateSpending(body);
+}
+
+// Tuition and trips are real spending but left out of the regular total
+// and the chart above, so one big payment doesn't swamp everything else.
+// They're listed here so they're still easy to find.
+function renderSeparateSpending(body) {
+  const month = allMonths.find((m) => m.month === activeMonth);
+  const entries = Object.entries((month && month.separate_totals) || {});
+  if (entries.length === 0) return;
+
+  const header = document.createElement("div");
+  header.className = "sep-head";
+  header.textContent = "Not in your regular spending";
+  body.appendChild(header);
+
+  const max = Math.max(...entries.map(([, total]) => Math.abs(total)));
+  entries.forEach(([label, total]) => {
+    const row = renderCategoryRow({ category: label, total }, max).cloneNode(true);
+    row.classList.remove("on");
+    const tripName = label.startsWith("Trip: ") ? label.slice(6) : null;
+    row.addEventListener("click", () => {
+      if (tripName) {
+        const trip = allTrips.find((t) => t.name === tripName);
+        if (trip) showTrip(trip.id);
+      } else {
+        selectCategory(label);
+      }
+    });
+    body.appendChild(row);
+  });
 }
 
 // Month views show regular spending; trip transactions live on their trip.
