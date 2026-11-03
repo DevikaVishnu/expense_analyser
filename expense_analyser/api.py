@@ -16,10 +16,10 @@ from contextlib import asynccontextmanager
 
 from expense_analyser.categorization import (
     CATEGORY_GROUPS,
-    INCOME_CATEGORY,
+    NOT_SPENDING_CATEGORIES,
     SEPARATE_CATEGORIES,
     _known_categories,
-    normalize_description,
+    save_merchant_rule,
 )
 from expense_analyser.models import Transaction
 from expense_analyser.reporting import _apply_category_groups, _monthly_breakdown
@@ -80,7 +80,7 @@ def list_month_categories(
     # Chart-only: excludes Income (not spend) and SEPARATE_CATEGORIES
     # (Tuition etc — real spend, but skews the chart). Still shown
     # everywhere else (hero figure, CLI reports, review_category).
-    excluded = {INCOME_CATEGORY, *SEPARATE_CATEGORIES}
+    excluded = {*NOT_SPENDING_CATEGORIES, *SEPARATE_CATEGORIES}
     return [
         CategoryTotal(category=category or "Uncategorized", total=total)
         for category, total in _apply_category_groups(repo.spend_by_category_for_month(month))
@@ -122,7 +122,7 @@ def update_transaction_category(
         raise HTTPException(status_code=404, detail="Transaction not found")
 
     repo.update_category(transaction_id, body.category)
-    repo.set_merchant_rule(normalize_description(txn.description), body.category)
+    save_merchant_rule(repo, txn.description, body.category)
 
     return repo.get_by_id(transaction_id)
 

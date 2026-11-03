@@ -5,6 +5,7 @@ choice as a rule, so the same merchant isn't asked about twice.
 """
 
 import argparse
+import re
 
 from expense_analyser.formatting import format_amount
 from expense_analyser.models import Transaction
@@ -22,6 +23,20 @@ INCOME_CATEGORY = "Income"
 # category instead of counted as income.
 INCOME_MARKERS = ["DEPOSIT", "CHECK DEP"]
 
+# Money moved between the user's own accounts. Not income on the
+# receiving side and not spending on the sending side; the spending
+# happens later, from the receiving account.
+TRANSFER_CATEGORY = "Account Transfer"
+
+# Parking spot for "I don't know what this is yet". Counted as spending,
+# so totals aren't understated while it waits, and never saved as a
+# merchant rule, so one odd transaction doesn't send every future one
+# from the same merchant here too.
+INVESTIGATE_CATEGORY = "To Investigate"
+
+# Left out of every spending total (reports, dashboard, review_month).
+NOT_SPENDING_CATEGORIES = {INCOME_CATEGORY, TRANSFER_CATEGORY}
+
 CATEGORIES = [
     "Eat Out",
     "Groceries",
@@ -29,6 +44,8 @@ CATEGORIES = [
     "Online purchases",
     "Medicines",
     "Miscellaneous",
+    TRANSFER_CATEGORY,
+    INVESTIGATE_CATEGORY,
 ]
 
 # Display-only rollup — transactions keep their real category (Subway,
@@ -79,12 +96,41 @@ def _resolve_category(response: str, known_categories: list[str]) -> str:
     return response
 
 
-def normalize_description(description: str) -> str:
-    """First two tokens, uppercased, as a merchant key. Two tokens
-    because processor prefixes like "TST*" collide on the first
-    token alone."""
-    tokens = description.upper().split()
+# Leading boilerplate that says *how* a payment was made, not *who* was
+# paid. Stripped before taking the merchant key, otherwise every
+# transaction with the same prefix shares one rule: all Northwind Federal
+# EFTs (transfers AND tuition) were "EFT AUTOMATED", and Contoso
+# Bank's "PURCHASE 1205 ..." would key on the purchase date.
+NOISE_PREFIXES = re.compile(
+    r"^(EFT AUTOMATED CLEARING|PURCHASE \d{4}|CHECKCARD \d{4})\s+"
+)
+
+# Person-to-person payments: the category depends on what the payment
+# was for, not who it went to, so no merchant rule can be right.
+NO_RULE_PREFIXES = ("ZELLE ",)
+
+
+def normalize_description(description: str) -> str | None:
+    """Merchant key: first two tokens after stripping NOISE_PREFIXES,
+    uppercased. Two tokens because processor prefixes like "TST*"
+    collide on the first token alone.
+
+    None means "never use a merchant rule for this", e.g. Zelle."""
+    upper = description.upper().strip()
+    if upper.startswith(NO_RULE_PREFIXES):
+        return None
+    tokens = NOISE_PREFIXES.sub("", upper).split()
     return " ".join(tokens[:2])
+
+
+def save_merchant_rule(repo: TransactionRepository, description: str, category: str) -> None:
+    """Remember category for future transactions from this merchant,
+    unless there's no meaningful merchant (Zelle) or the category only
+    means "look at this one later"."""
+    key = normalize_description(description)
+    if key is None or category == INVESTIGATE_CATEGORY:
+        return
+    repo.set_merchant_rule(key, category)
 
 
 def categorize_interactively(repo: TransactionRepository) -> None:
@@ -118,7 +164,7 @@ def categorize_interactively(repo: TransactionRepository) -> None:
             continue
 
         key = normalize_description(txn.description)
-        suggested = repo.get_merchant_rule(key)
+        suggested = repo.get_merchant_rule(key) if key is not None else None
 
         amount_display = format_amount(txn.amount)
 
@@ -149,7 +195,7 @@ def categorize_interactively(repo: TransactionRepository) -> None:
             continue
 
         repo.update_category(txn.id, category)
-        repo.set_merchant_rule(key, category)
+        save_merchant_rule(repo, txn.description, category)
         categorized_count += 1
 
     print(
@@ -190,7 +236,7 @@ def recategorize(repo: TransactionRepository, search_term: str) -> None:
 
     for txn in matches:
         repo.update_category(txn.id, new_category)
-        repo.set_merchant_rule(normalize_description(txn.description), new_category)
+        save_merchant_rule(repo, txn.description, new_category)
 
     print(f"\nUpdated {len(matches)} transaction(s) to {new_category!r}.")
 
@@ -269,7 +315,7 @@ def _review_transactions(
             continue
 
         repo.update_category(txn.id, new_category)
-        repo.set_merchant_rule(normalize_description(txn.description), new_category)
+        save_merchant_rule(repo, txn.description, new_category)
 
         if category_filter is not None:
             # _group_for_category so moving Subway -> Amtrak still
@@ -302,7 +348,7 @@ def review_month(repo: TransactionRepository, month: str) -> None:
         repo,
         repo.fetch_by_month(month),
         label=month,
-        exclude_from_total={INCOME_CATEGORY},
+        exclude_from_total=NOT_SPENDING_CATEGORIES,
         separate_totals_for=set(SEPARATE_CATEGORIES),
     )
 

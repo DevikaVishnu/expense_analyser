@@ -4,7 +4,7 @@ import argparse
 import csv
 from pathlib import Path
 
-from expense_analyser.categorization import INCOME_CATEGORY, SEPARATE_CATEGORIES, _group_for_category
+from expense_analyser.categorization import NOT_SPENDING_CATEGORIES, SEPARATE_CATEGORIES, _group_for_category
 from expense_analyser.formatting import format_amount
 from expense_analyser.storage import TransactionRepository
 
@@ -22,7 +22,7 @@ def _monthly_breakdown(repo: TransactionRepository) -> tuple[dict[str, int], dic
     separate: dict[str, dict[str, int]] = {}
 
     for month, category, total in repo.spend_by_month_and_category():
-        if category == INCOME_CATEGORY:
+        if category in NOT_SPENDING_CATEGORIES:
             continue
         if category in separate_categories:
             separate.setdefault(month, {})[category] = total

@@ -4,6 +4,7 @@ from unittest.mock import patch
 from expense_analyser.categorization import (
     CATEGORIES,
     INCOME_CATEGORY,
+    INVESTIGATE_CATEGORY,
     _group_for_category,
     _known_categories,
     _resolve_category,
@@ -499,3 +500,55 @@ def test_review_category_group_moving_out_of_group_removes_from_list(capsys):
     out = capsys.readouterr().out
     assert "Moved to 'Groceries' — removed from this list." in out
     assert repo.fetch_all()[0].category == "Groceries"
+
+# --- merchant keys: noise prefixes, Zelle, To Investigate ---
+
+
+def test_normalize_description_skips_eft_prefix_so_transfers_and_tuition_differ():
+    transfer = normalize_description("EFT AUTOMATED CLEARING JANE DOE CKTRANSFER 250922")
+    tuition = normalize_description("EFT AUTOMATED CLEARING UNIVFEESDEPOSIT PURCHASE 260306")
+    assert transfer == "JANE DOE"
+    assert tuition == "UNIVFEESDEPOSIT PURCHASE"
+
+
+def test_normalize_description_skips_contoso_bank_card_prefixes():
+    assert normalize_description("PURCHASE 1205 IC* INSTACART*ALDI INSTACART.COMCA") == "IC* INSTACART*ALDI"
+    assert normalize_description("CHECKCARD 1028 STARBUCKS LIBRARY ANYTOWN NY 2494") == "STARBUCKS LIBRARY"
+
+
+def test_normalize_description_same_merchant_across_banks_shares_a_key():
+    northwind = normalize_description("UBER *TRIP 706 MISSION ST 8005928996 C")
+    contoso = normalize_description("PURCHASE 0819 UBER *TRIP INTERNET")
+    assert northwind == contoso
+
+
+def test_normalize_description_returns_none_for_zelle():
+    assert normalize_description('Zelle payment to Alex for "Cabs"; Conf# abc') is None
+    assert normalize_description('Zelle payment from ALEX for "pizza"; Conf# abc') is None
+
+
+def test_categorize_interactively_always_asks_for_zelle_and_saves_no_rule():
+    repo = TransactionRepository(":memory:")
+    repo.insert(_make_transaction(description='Zelle payment to Alex for "Cabs"; Conf# a1'))
+    repo.insert(_make_transaction(description='Zelle payment to Alex for "Dinner"; Conf# b2'))
+    responses = iter(["Uber", "Eat Out"])
+
+    with patch("builtins.input", lambda prompt="": next(responses)):
+        categorize_interactively(repo)
+
+    assert sorted(t.category for t in repo.fetch_all()) == ["Eat Out", "Uber"]
+
+
+def test_to_investigate_does_not_create_a_merchant_rule():
+    repo = TransactionRepository(":memory:")
+    repo.insert(_make_transaction(description="MYSTERY CO 123", transaction_date=date(2025, 1, 1)))
+    repo.insert(_make_transaction(description="MYSTERY CO 123", transaction_date=date(2025, 2, 1)))
+    investigate_number = str(CATEGORIES.index(INVESTIGATE_CATEGORY) + 1)
+    responses = iter([investigate_number, "skip"])
+
+    with patch("builtins.input", lambda prompt="": next(responses)):
+        categorize_interactively(repo)
+
+    assert repo.get_merchant_rule("MYSTERY CO") is None
+    categories = sorted(t.category or "" for t in repo.fetch_all())
+    assert categories == ["", INVESTIGATE_CATEGORY]

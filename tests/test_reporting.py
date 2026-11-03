@@ -1,6 +1,6 @@
 from datetime import date
 
-from expense_analyser.categorization import INCOME_CATEGORY
+from expense_analyser.categorization import INCOME_CATEGORY, TRANSFER_CATEGORY
 from expense_analyser.models import Transaction
 from expense_analyser.reporting import (
     _apply_category_groups,
@@ -237,3 +237,13 @@ def test_generate_reports_writes_all_three_csv_files(tmp_path):
     assert (tmp_path / "spend_by_category.csv").exists()
     assert (tmp_path / "spend_by_month.csv").exists()
     assert (tmp_path / "spend_by_month_and_category.csv").exists()
+
+def test_monthly_breakdown_excludes_account_transfers_from_expenditure():
+    repo = TransactionRepository(":memory:")
+    repo.insert(_make_transaction(transaction_date=date(2026, 1, 5), amount=-500, category="Groceries"))
+    repo.insert(_make_transaction(transaction_date=date(2026, 1, 6), amount=-30000, category=TRANSFER_CATEGORY))
+    repo.insert(_make_transaction(transaction_date=date(2026, 1, 7), amount=30000, category=TRANSFER_CATEGORY, account_id="other"))
+
+    expenditure, _ = _monthly_breakdown(repo)
+
+    assert expenditure["2026-01"] == -500
