@@ -120,3 +120,19 @@ What the check can't catch: a transaction that is parsed correctly but then drop
 ## Whitelist continuation lines instead of "anything that isn't a transaction"
 
 Some Contoso Bank transactions spill onto a second line: a reference number, `RECURRING`, or `INTERNATIONAL TRANSACTION FEE`. The tempting rule is "any line after a transaction that isn't itself a transaction belongs to it." But page footers, "continued on the next page" and ads also follow transaction lines, and gluing those on would quietly corrupt descriptions, and with them the merchant keys and dedup hashes. The parser only joins lines that match a known continuation shape (`CONTINUATION`). If a new shape appears, the worst outcome is a description that's missing a few words, rather than one with junk text glued on.
+
+## Suggest, then let a human confirm in bulk
+
+Asking about every new transaction one at a time doesn't scale: a single new bank account brought in 130 uncategorized transactions. Three changes brought that down to one keypress plus 35 questions:
+
+1. **Group before asking.** Transactions with the same merchant key get one question, not one each.
+2. **Suggest from the user's own history first.** A new Starbucks location is very likely categorized the same way as the user's other Starbucks rules. `brand_of` reduces a merchant key to its brand word (`IC* INSTACART*ALDI` → `INSTACART`) and the existing rules for that brand vote. If they all agree, the suggestion is high confidence; a clear majority is medium; a split vote gives no suggestion. A keyword table of well-known merchants is the fallback.
+3. **Show every suggestion in one list.** The user scans it and accepts everything with Enter, or names the few to decide by hand. Reviewing a list is much faster than answering questions.
+
+Suggestions only ever pick categories the user already has, so accepting one can't quietly create a new category.
+
+## Keep the merchant key stable across orders
+
+`AMAZON MKTPL*NM4EW9IV0` and `AMAZON MKTPL*BI8YD85X0` are the same merchant with different order numbers. Before order ids were stripped, every Amazon order was a "new merchant" with its own rule: 23 Amazon rules, and a question for every order. `normalize_description` now replaces ids inside a token with `*` (and store numbers like `#11` with `#`).
+
+It *replaces* rather than removes them on purpose. The key is the first two tokens, so deleting a token would shift a different word into the key and change it. Because the token count stays the same, the same cleanup can be applied to keys that were already saved (`clean_merchant_key`), which re-keyed the existing rules without needing the original descriptions.

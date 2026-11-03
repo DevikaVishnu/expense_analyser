@@ -68,7 +68,14 @@ python3 -m expense_analyser.ingest --expense-reports-dir <statements-folder> --d
 python3 -m expense_analyser.categorization
 ```
 
-Deposits and known merchants are labeled automatically, and each auto-applied rule is logged. You're only prompted for merchants you haven't seen before.
+It keeps the number of decisions small:
+
+1. **Automatic:** deposits and merchants you've categorized before are labeled without asking. Refunds follow their original purchase.
+2. **Grouped by merchant:** everything else is grouped, so ten Instacart orders are one decision, not ten. Order and store numbers are ignored when matching merchants.
+3. **Suggested:** each group gets a suggested category where possible, based on how you've categorized other merchants of the same brand, a table of well-known merchants, or, for Zelle, the payment's memo. All suggestions are shown in one list. Press Enter to accept them all, or type the numbers of the ones you want to decide yourself.
+4. **Asked:** only what's left is asked about, one merchant at a time. Type `each` to split a merchant into one question per transaction.
+
+Every answer is saved as a merchant rule, so a merchant is only ever asked about once. Two exceptions: Zelle payments (the right category depends on the memo, not the person), and `To Investigate`, a holding category for transactions you don't recognize yet.
 
 Other modes:
 
@@ -112,6 +119,7 @@ PDF statement  --(parser)-->  Transaction  --(repository)-->  SQLite  -->  CLI r
 | [`storage.py`](expense_analyser/storage.py) | `TransactionRepository`, a thin SQLite wrapper with idempotent inserts. |
 | [`ingest.py`](expense_analyser/ingest.py) | Ingestion CLI: walks `expense_reports/`, looks up parsers, stores results. |
 | [`categorization.py`](expense_analyser/categorization.py) | Categorization CLI and merchant rules. Also defines `CATEGORY_GROUPS` and `SEPARATE_CATEGORIES`. |
+| [`suggestions.py`](expense_analyser/suggestions.py) | Suggests a category for a merchant with no rule yet, from your own history, a keyword table, or a Zelle memo. Proposes only; never writes. |
 | [`reporting.py`](expense_analyser/reporting.py) | Spend reports for the terminal and CSV. |
 | [`formatting.py`](expense_analyser/formatting.py) | `format_amount`, the shared cents → dollar-string helper. |
 | [`api.py`](expense_analyser/api.py) + [`static/`](expense_analyser/static) | FastAPI backend and a vanilla JS frontend with no framework or charting library. |
@@ -155,7 +163,7 @@ One real account can have PDFs in more than one layout, such as a mailed stateme
 - `ContosoBankStatementParser` for Contoso Bank checking statements. It checks that the parsed transactions add up to the statement's beginning and ending balances.
 - SQLite storage with idempotent inserts
 - Ingestion CLI
-- Categorization CLI with learned merchant rules and review modes
+- Categorization CLI with learned merchant rules, suggested categories, merchant grouping, one-step bulk accept, and review modes
 - Spend reports (terminal and CSV)
 - FastAPI backend: months, categories, group breakdowns, transactions, live category updates
 - Web dashboard: KPI tiles, category breakdown, group drill-down, live category reassignment, dark mode
