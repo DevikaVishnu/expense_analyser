@@ -113,6 +113,9 @@ let activeMonth = null;
 let activeCategory = null;
 let reviewGroups = [];
 let inReview = false;
+let allTrips = [];
+let activeTripId = null;
+let tripProposal = [];
 
 let toastTimer;
 function showToast(msg) {
@@ -129,7 +132,8 @@ function renderSidebar() {
   const sorted = [...allMonths].sort((a, b) => b.month.localeCompare(a.month));
   sorted.forEach((m) => {
     const item = document.createElement("div");
-    item.className = "s-item" + (!inReview && m.month === activeMonth ? " on" : "");
+    const onDashboard = document.getElementById("dashboard").style.display !== "none";
+    item.className = "s-item" + (onDashboard && m.month === activeMonth ? " on" : "");
     item.textContent = formatMonthFull(m.month);
     item.addEventListener("click", () => selectMonth(m.month));
     container.appendChild(item);
@@ -166,7 +170,7 @@ function renderKpis() {
     deltaEl.appendChild(extra);
   }
 
-  document.getElementById("k-tx").textContent = monthTransactions.length;
+  document.getElementById("k-tx").textContent = regularTransactions().length;
 
   if (monthCategories.length > 0) {
     const top = monthCategories.reduce((a, b) => (Math.abs(a.total) > Math.abs(b.total) ? a : b));
@@ -233,11 +237,17 @@ function renderCategories() {
   monthCategories.forEach((c) => body.appendChild(renderCategoryRow(c, max)));
 }
 
+// Month views show regular spending; trip transactions live on their trip.
+function regularTransactions() {
+  return monthTransactions.filter((t) => t.trip_id == null);
+}
+
 function transactionsForCategory(category) {
+  const rows = regularTransactions();
   const members = CATEGORY_GROUPS[category];
-  if (members) return monthTransactions.filter((t) => members.includes(t.category));
-  if (category === "Uncategorized") return monthTransactions.filter((t) => !t.category);
-  return monthTransactions.filter((t) => t.category === category);
+  if (members) return rows.filter((t) => members.includes(t.category));
+  if (category === "Uncategorized") return rows.filter((t) => !t.category);
+  return rows.filter((t) => t.category === category);
 }
 
 // Categories a transaction can be reassigned to: everything the server
@@ -479,19 +489,26 @@ async function loadReview() {
   if (inReview) renderReview();
 }
 
+const VIEWS = { dashboard: "dashboard", review: "review-card", tripNew: "trip-new-card", trip: "trip-card" };
+
+function setView(view) {
+  Object.entries(VIEWS).forEach(([name, id]) => {
+    document.getElementById(id).style.display = name === view ? "block" : "none";
+  });
+  inReview = view === "review";
+  if (view !== "trip") activeTripId = null;
+  document.getElementById("review-nav").classList.toggle("on", view === "review");
+  document.getElementById("new-trip-nav").classList.toggle("on", view === "tripNew");
+  renderSidebar();
+  renderTripsSidebar();
+}
+
 function showDashboardView() {
-  inReview = false;
-  document.getElementById("review-card").style.display = "none";
-  document.getElementById("dashboard").style.display = "block";
-  document.getElementById("review-nav").classList.remove("on");
+  setView("dashboard");
 }
 
 async function showReview() {
-  inReview = true;
-  document.getElementById("dashboard").style.display = "none";
-  document.getElementById("review-card").style.display = "block";
-  document.getElementById("review-nav").classList.add("on");
-  renderSidebar();
+  setView("review");
   await loadReview();
 }
 
@@ -666,6 +683,237 @@ async function confirmGroups(groups) {
   renderSidebar();
 }
 
+// ---- Trips ----
+
+async function loadTrips() {
+  allTrips = await fetchJSON("/api/trips");
+  renderTripsSidebar();
+}
+
+function renderTripsSidebar() {
+  const container = document.getElementById("sidebar-trips");
+  container.textContent = "";
+  allTrips.forEach((trip) => {
+    const item = document.createElement("div");
+    item.className = "s-item" + (trip.id === activeTripId ? " on" : "");
+    item.setAttribute("role", "button");
+    item.setAttribute("tabindex", "0");
+    item.textContent = trip.name;
+    item.addEventListener("click", () => showTrip(trip.id));
+    item.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") showTrip(trip.id);
+    });
+    container.appendChild(item);
+  });
+}
+
+function formatDateRange(start, end) {
+  return `${start} to ${end}`;
+}
+
+function showNewTrip() {
+  setView("tripNew");
+  tripProposal = [];
+  document.getElementById("trip-proposal").textContent = "";
+  document.getElementById("trip-save").style.display = "none";
+  document.getElementById("trip-name").focus();
+}
+
+async function findTripTransactions(e) {
+  e.preventDefault();
+  const start = document.getElementById("trip-start").value;
+  const end = document.getElementById("trip-end").value;
+  try {
+    tripProposal = await fetchJSON(`/api/trips/proposal?start=${start}&end=${end}`);
+  } catch (err) {
+    showToast("Check the dates: the trip can't end before it starts.");
+    return;
+  }
+  renderTripProposal();
+}
+
+function renderTripProposal() {
+  const body = document.getElementById("trip-proposal");
+  body.textContent = "";
+  if (tripProposal.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "empty-state";
+    empty.textContent = "No transactions were bought between those dates.";
+    body.appendChild(empty);
+    document.getElementById("trip-save").style.display = "none";
+    return;
+  }
+  const hint = document.createElement("p");
+  hint.className = "empty-state";
+  hint.textContent =
+    "Ticked transactions will move to the trip. Unticked ones stay in regular spending. Dates are when you bought it, which can be days before the charge posted.";
+  body.appendChild(hint);
+
+  tripProposal.forEach((c) => {
+    const t = c.transaction;
+    const row = document.createElement("label");
+    row.className = "tp-row" + (c.include ? "" : " off");
+
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = c.include;
+    box.addEventListener("change", () => {
+      c.include = box.checked;
+      row.classList.toggle("off", !box.checked);
+      renderTripSelected();
+    });
+    row.appendChild(box);
+
+    const when = document.createElement("span");
+    when.className = "mono";
+    when.textContent = c.purchased;
+    row.appendChild(when);
+
+    const amt = document.createElement("span");
+    amt.className = "mono";
+    amt.style.textAlign = "right";
+    amt.textContent = formatSignedMoney(t.amount);
+    row.appendChild(amt);
+
+    const desc = document.createElement("span");
+    desc.className = "tp-desc";
+    desc.textContent = t.description;
+    desc.title = t.description;
+    row.appendChild(desc);
+
+    const why = document.createElement("span");
+    why.className = "tp-reason";
+    why.textContent = `${t.category || "Uncategorized"} · ${c.reason}`;
+    row.appendChild(why);
+
+    body.appendChild(row);
+  });
+  document.getElementById("trip-save").style.display = "flex";
+  renderTripSelected();
+}
+
+function renderTripSelected() {
+  const chosen = tripProposal.filter((c) => c.include);
+  const total = chosen.reduce((sum, c) => sum + c.transaction.amount, 0);
+  document.getElementById("trip-selected").textContent =
+    `${chosen.length} of ${tripProposal.length} selected · ${formatMoney(total)}`;
+  document.getElementById("trip-save-btn").disabled = chosen.length === 0;
+}
+
+async function saveTrip() {
+  const name = document.getElementById("trip-name").value.trim();
+  if (!name) {
+    showToast("Give the trip a name first.");
+    document.getElementById("trip-name").focus();
+    return;
+  }
+  const body = {
+    name,
+    start_date: document.getElementById("trip-start").value,
+    end_date: document.getElementById("trip-end").value,
+    transaction_ids: tripProposal.filter((c) => c.include).map((c) => c.transaction.id),
+  };
+  let trip;
+  try {
+    trip = await postJSON("/api/trips", body);
+  } catch (err) {
+    showToast(`Couldn't save the trip: ${err.message}`);
+    return;
+  }
+  showToast(`Saved ${trip.name}: ${trip.transaction_count} transactions, ${formatMoney(trip.total)}`);
+  allMonths = await fetchJSON("/api/months");
+  await loadTrips();
+  await showTrip(trip.id);
+}
+
+async function showTrip(tripId) {
+  setView("trip");
+  activeTripId = tripId;
+  renderTripsSidebar();
+  const trip = await fetchJSON(`/api/trips/${tripId}`);
+  document.getElementById("trip-title").textContent = trip.name;
+  document.getElementById("trip-meta").textContent =
+    `${formatDateRange(trip.start_date, trip.end_date)} · ${trip.transaction_count} transactions · ${formatMoney(trip.total)} · not counted in your regular monthly spending`;
+
+  const cats = document.getElementById("trip-categories");
+  cats.textContent = "";
+  const max = Math.max(1, ...trip.categories.map((c) => Math.abs(c.total)));
+  trip.categories.forEach((c) => {
+    // cloneNode drops renderCategoryRow's month-view click handler.
+    const row = renderCategoryRow(c, max).cloneNode(true);
+    row.style.cursor = "default";
+    row.classList.remove("on");
+    cats.appendChild(row);
+  });
+
+  const body = document.getElementById("trip-transactions");
+  body.textContent = "";
+  const table = document.createElement("table");
+  const thead = document.createElement("thead");
+  const headRow = document.createElement("tr");
+  ["Date", "Description", "Category", "Amount", ""].forEach((text) => {
+    const th = document.createElement("th");
+    th.textContent = text;
+    if (text === "Amount") th.style.textAlign = "right";
+    headRow.appendChild(th);
+  });
+  thead.appendChild(headRow);
+  table.appendChild(thead);
+  const tbody = document.createElement("tbody");
+  trip.transactions.forEach((t) => {
+    const tr = document.createElement("tr");
+    [[t.transaction_date, "mono"], [t.description, "desc"], [t.category || "Uncategorized", ""]].forEach(([text, cls]) => {
+      const td = document.createElement("td");
+      td.className = cls;
+      td.textContent = text;
+      tr.appendChild(td);
+    });
+    const amtTd = document.createElement("td");
+    amtTd.className = "amount mono";
+    amtTd.textContent = formatSignedMoney(t.amount);
+    tr.appendChild(amtTd);
+
+    const actionTd = document.createElement("td");
+    actionTd.style.textAlign = "right";
+    const removeBtn = document.createElement("button");
+    removeBtn.type = "button";
+    removeBtn.className = "btn";
+    removeBtn.textContent = "Remove";
+    removeBtn.setAttribute("aria-label", `Move ${t.description} back to regular spending`);
+    removeBtn.addEventListener("click", async () => {
+      const res = await fetch(`/api/trips/${tripId}/transactions/${t.id}`, { method: "DELETE" });
+      if (!res.ok) {
+        showToast("Couldn't remove it, try again");
+        return;
+      }
+      showToast(`Moved "${t.description}" back to regular spending`);
+      allMonths = await fetchJSON("/api/months");
+      await loadTrips();
+      await showTrip(tripId);
+    });
+    actionTd.appendChild(removeBtn);
+    tr.appendChild(actionTd);
+    tbody.appendChild(tr);
+  });
+  table.appendChild(tbody);
+  body.appendChild(table);
+}
+
+async function deleteActiveTrip() {
+  const trip = allTrips.find((t) => t.id === activeTripId);
+  if (!trip || !window.confirm(`Delete "${trip.name}"? Its transactions go back to regular spending.`)) return;
+  const res = await fetch(`/api/trips/${trip.id}`, { method: "DELETE" });
+  if (!res.ok) {
+    showToast("Couldn't delete the trip, try again");
+    return;
+  }
+  showToast(`Deleted ${trip.name}`);
+  allMonths = await fetchJSON("/api/months");
+  await loadTrips();
+  const latest = [...allMonths].sort((a, b) => b.month.localeCompare(a.month))[0];
+  if (latest) await selectMonth(activeMonth || latest.month);
+}
+
 // ---- Import ----
 
 async function importStatements() {
@@ -770,8 +1018,14 @@ async function init() {
     }
   });
 
+  document.getElementById("new-trip-nav").addEventListener("click", showNewTrip);
+  document.getElementById("trip-form").addEventListener("submit", findTripTransactions);
+  document.getElementById("trip-save-btn").addEventListener("click", saveTrip);
+  document.getElementById("trip-delete-btn").addEventListener("click", deleteActiveTrip);
+
   [allMonths, allCategories] = await Promise.all([fetchJSON("/api/months"), fetchJSON("/api/categories")]);
   loadReview();
+  loadTrips();
   if (allMonths.length === 0) {
     const empty = document.createElement("p");
     empty.className = "empty-state";

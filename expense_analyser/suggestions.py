@@ -53,6 +53,12 @@ KEYWORD_RULES: list[tuple[str, str]] = [
     (r"MTA\*NYCT|\bOMNY\b|PATH TAPP", "Subway"),
     (r"\bNJT\b|NJ TRANSIT", "NJT"),
     (r"AMTRAK", "Amtrak"),
+    (
+        r"HOTEL|\bINN\b|HOSTEL|AIRBNB|RYOKAN|AIRPORT|KUUKOU|AIRLINES?|AIRWAYS|EXPEDIA|BOOKING\.COM|"
+        r"VISA OR CONSULAR|\bTOURS?\b|FERRY|TURBOJET|TRAMWAY",
+        "Travel",
+    ),
+    (r"MAINTENANCE FEE|OVERDRAFT|\bATM FEE\b|WIRE FEE", "Bank Fees"),
 ]
 
 # Words people write in a Zelle memo. Checked before KEYWORD_RULES.

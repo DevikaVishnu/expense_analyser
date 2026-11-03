@@ -23,6 +23,9 @@
           <span>Needs review</span>
           <span class="count" id="review-count" aria-label="transactions waiting for review">0</span>
         </div>
+        <div class="s-lbl">Trips</div>
+        <div id="sidebar-trips"></div>
+        <div class="s-item s-add" id="new-trip-nav" role="button" tabindex="0">+ New trip</div>
         <div class="s-lbl">Period</div>
         <div id="sidebar-months"></div>
       </div>
@@ -39,6 +42,38 @@
             <button class="btn primary" id="confirm-all-btn" type="button">Confirm all suggestions</button>
           </div>
           <div id="review-body"></div>
+        </div>
+
+        <div class="card" id="trip-new-card" style="display: none">
+          <div class="card-head">
+            <div>
+              <div class="card-title">New trip</div>
+              <div class="card-hint">Trip spending keeps its categories but is reported apart from your regular spending.</div>
+            </div>
+          </div>
+          <form class="trip-form" id="trip-form">
+            <label>Name <input id="trip-name" type="text" maxlength="80" required placeholder="e.g. Japan and Hong Kong" /></label>
+            <label>From <input id="trip-start" type="date" required /></label>
+            <label>To <input id="trip-end" type="date" required /></label>
+            <button class="btn" type="submit">Find transactions</button>
+          </form>
+          <div id="trip-proposal"></div>
+          <div class="trip-save" id="trip-save" style="display: none">
+            <span class="card-hint" id="trip-selected"></span>
+            <button class="btn primary" id="trip-save-btn" type="button">Save trip</button>
+          </div>
+        </div>
+
+        <div class="card" id="trip-card" style="display: none">
+          <div class="card-head">
+            <div>
+              <div class="card-title" id="trip-title">Trip</div>
+              <div class="card-hint" id="trip-meta"></div>
+            </div>
+            <button class="btn" id="trip-delete-btn" type="button">Delete trip</button>
+          </div>
+          <div id="trip-categories"></div>
+          <div id="trip-transactions"></div>
         </div>
 
         <div id="dashboard">

@@ -46,6 +46,8 @@ CATEGORIES = [
     "Online purchases",
     "Medicines",
     "Miscellaneous",
+    "Travel",
+    "Bank Fees",
     TRANSFER_CATEGORY,
     INVESTIGATE_CATEGORY,
 ]

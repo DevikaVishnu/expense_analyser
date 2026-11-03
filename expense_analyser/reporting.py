@@ -21,11 +21,14 @@ def _monthly_breakdown(repo: TransactionRepository) -> tuple[dict[str, int], dic
     expenditure: dict[str, int] = {}
     separate: dict[str, dict[str, int]] = {}
 
-    for month, category, total in repo.spend_by_month_and_category():
+    for month, category, trip, total in repo.spend_by_month_category_and_trip():
         if category in NOT_SPENDING_CATEGORIES:
             continue
-        if category in separate_categories:
-            separate.setdefault(month, {})[category] = total
+        if trip is not None:
+            label = f"Trip: {trip}"
+            separate.setdefault(month, {})[label] = separate.get(month, {}).get(label, 0) + total
+        elif category in separate_categories:
+            separate.setdefault(month, {})[category] = separate.get(month, {}).get(category, 0) + total
         else:
             expenditure[month] = expenditure.get(month, 0) + total
 

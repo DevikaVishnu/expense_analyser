@@ -262,3 +262,65 @@ def test_import_reports_missing_folder(tmp_path):
     app.dependency_overrides[get_expense_reports_dir] = lambda: tmp_path / "nope"
 
     assert client.post("/api/import").status_code == 400
+
+
+# --- trips ---
+
+
+def _trip_repo():
+    repo = TransactionRepository(":memory:")
+    hotel = _make_transaction(description="CHECKCARD 0815 HOTEL TOKYO", transaction_date=date(2026, 8, 17), amount=-3000, category="Travel")
+    sub = _make_transaction(description="LINKEDIN", transaction_date=date(2026, 8, 12), amount=-999, category="Subscriptions")
+    home = _make_transaction(description="GROCER", transaction_date=date(2026, 8, 2), amount=-500, category="Groceries")
+    for t in (hotel, sub, home):
+        repo.insert(t)
+    return repo, hotel, sub, home
+
+
+def test_trip_proposal_then_create_then_view():
+    repo, hotel, sub, _ = _trip_repo()
+    client = _client_with_repo(repo)
+
+    proposal = client.get("/api/trips/proposal", params={"start": "2026-08-10", "end": "2026-08-21"}).json()
+    included = [c["transaction"]["id"] for c in proposal if c["include"]]
+    assert included == [str(hotel.id)]
+    assert {c["transaction"]["id"]: c["reason"] for c in proposal}[str(sub.id)] == "regular payment (Subscriptions)"
+
+    created = client.post(
+        "/api/trips",
+        json={"name": "Japan", "start_date": "2026-08-10", "end_date": "2026-08-21", "transaction_ids": included},
+    )
+    assert created.status_code == 201
+    trip = created.json()
+    assert (trip["total"], trip["transaction_count"]) == (-3000, 1)
+
+    detail = client.get(f"/api/trips/{trip['id']}").json()
+    assert detail["categories"] == [{"category": "Travel", "total": -3000}]
+
+    month = client.get("/api/months").json()
+    assert month == [{"month": "2026-08", "expenditure": -1499, "separate_totals": {"Trip: Japan": -3000}}]
+
+
+def test_trip_names_must_be_unique_and_dates_ordered():
+    repo, hotel, _, _ = _trip_repo()
+    client = _client_with_repo(repo)
+    body = {"name": "Japan", "start_date": "2026-08-10", "end_date": "2026-08-21", "transaction_ids": [str(hotel.id)]}
+
+    assert client.post("/api/trips", json=body).status_code == 201
+    assert client.post("/api/trips", json=body | {"name": "japan"}).status_code == 409
+    assert client.post("/api/trips", json=body | {"name": "Back", "end_date": "2026-08-01"}).status_code == 422
+
+
+def test_remove_one_transaction_and_delete_trip():
+    repo, hotel, _, _ = _trip_repo()
+    client = _client_with_repo(repo)
+    trip = client.post(
+        "/api/trips",
+        json={"name": "Japan", "start_date": "2026-08-10", "end_date": "2026-08-21", "transaction_ids": [str(hotel.id)]},
+    ).json()
+
+    assert client.delete(f"/api/trips/{trip['id']}/transactions/{hotel.id}").status_code == 204
+    assert repo.get_by_id(hotel.id).trip_id is None
+    assert client.delete(f"/api/trips/{trip['id']}/transactions/{hotel.id}").status_code == 404
+    assert client.delete(f"/api/trips/{trip['id']}").status_code == 204
+    assert client.get("/api/trips").json() == []

@@ -45,8 +45,24 @@ class TransactionRepository:
             )
             """
         )
+        self.connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS trips (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE,
+                start_date TEXT NOT NULL,
+                end_date TEXT NOT NULL
+            )
+            """
+        )
         self._add_category_status_column()
+        self._add_trip_id_column()
         self.connection.commit()
+
+    def _add_trip_id_column(self) -> None:
+        columns = {row[1] for row in self.connection.execute("PRAGMA table_info(transactions)")}
+        if "trip_id" not in columns:
+            self.connection.execute("ALTER TABLE transactions ADD COLUMN trip_id INTEGER REFERENCES trips(id)")
 
     def _add_category_status_column(self) -> None:
         """Upgrade databases created before category_status existed.
@@ -181,12 +197,26 @@ class TransactionRepository:
         )
         return cursor.fetchall()
 
+    def spend_by_month_category_and_trip(self) -> list[tuple[str, str | None, str | None, int]]:
+        """(month, category, trip name or None, total). Trip spending is
+        split out so reports can keep it apart from regular spending."""
+        cursor = self.connection.execute(
+            """
+            SELECT strftime('%Y-%m', t.transaction_date) AS month, t.category, trips.name, SUM(t.amount)
+            FROM transactions t LEFT JOIN trips ON trips.id = t.trip_id
+            GROUP BY month, t.category, trips.name
+            ORDER BY month, SUM(t.amount) ASC
+            """
+        )
+        return cursor.fetchall()
+
     def spend_by_category_for_month(self, month: str) -> list[tuple[str | None, int]]:
+        """Regular spending only: trip transactions are left out."""
         cursor = self.connection.execute(
             """
             SELECT category, SUM(amount)
             FROM transactions
-            WHERE strftime('%Y-%m', transaction_date) = ?
+            WHERE strftime('%Y-%m', transaction_date) = ? AND trip_id IS NULL
             GROUP BY category
             ORDER BY SUM(amount) ASC
             """,
@@ -228,11 +258,65 @@ class TransactionRepository:
             currency=row["currency"],
             category=row["category"],
             category_status=row.get("category_status"),
+            trip_id=row.get("trip_id"),
             balance=row["balance"],
             source_file=row["source_file"],
             dedup_hash=row["dedup_hash"],
             ingested_at=datetime.fromisoformat(row["ingested_at"]),
         )
+
+    # ---- trips ----
+
+    def create_trip(self, name: str, start_date: date, end_date: date, transaction_ids: list[UUID]) -> int:
+        with self.connection:
+            cursor = self.connection.execute(
+                "INSERT INTO trips (name, start_date, end_date) VALUES (?, ?, ?)",
+                (name, start_date.isoformat(), end_date.isoformat()),
+            )
+            trip_id = cursor.lastrowid
+            self.connection.executemany(
+                "UPDATE transactions SET trip_id = ? WHERE id = ?",
+                [(trip_id, str(tid)) for tid in transaction_ids],
+            )
+        return trip_id
+
+    def list_trips(self) -> list[dict]:
+        cursor = self.connection.execute(
+            """
+            SELECT trips.id, trips.name, trips.start_date, trips.end_date,
+                   COALESCE(SUM(t.amount), 0), COUNT(t.id)
+            FROM trips LEFT JOIN transactions t ON t.trip_id = trips.id
+            GROUP BY trips.id ORDER BY trips.start_date DESC
+            """
+        )
+        return [
+            dict(id=r[0], name=r[1], start_date=r[2], end_date=r[3], total=r[4], transaction_count=r[5])
+            for r in cursor.fetchall()
+        ]
+
+    def get_trip(self, trip_id: int) -> dict | None:
+        return next((t for t in self.list_trips() if t["id"] == trip_id), None)
+
+    def fetch_by_trip(self, trip_id: int) -> list[Transaction]:
+        return self._fetch("SELECT * FROM transactions WHERE trip_id = ? ORDER BY transaction_date", (trip_id,))
+
+    def fetch_posted_between(self, start: date, end: date) -> list[Transaction]:
+        return self._fetch(
+            "SELECT * FROM transactions WHERE transaction_date BETWEEN ? AND ? ORDER BY transaction_date",
+            (start.isoformat(), end.isoformat()),
+        )
+
+    def set_trip(self, transaction_ids: list[UUID], trip_id: int | None) -> None:
+        with self.connection:
+            self.connection.executemany(
+                "UPDATE transactions SET trip_id = ? WHERE id = ?", [(trip_id, str(tid)) for tid in transaction_ids]
+            )
+
+    def delete_trip(self, trip_id: int) -> None:
+        """Deletes the trip; its transactions go back to regular spending."""
+        with self.connection:
+            self.connection.execute("UPDATE transactions SET trip_id = NULL WHERE trip_id = ?", (trip_id,))
+            self.connection.execute("DELETE FROM trips WHERE id = ?", (trip_id,))
 
     def close(self) -> None:
         self.connection.close()

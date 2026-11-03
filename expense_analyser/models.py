@@ -16,6 +16,9 @@ class Transaction(BaseModel):
     # user hasn't checked yet; CONFIRMED once a person (or one of their
     # merchant rules) decided. Not part of the dedup hash.
     category_status: str | None = None
+    # Set when the transaction is part of a trip (see trips.py), so it
+    # can be reported apart from regular spending.
+    trip_id: int | None = None
     balance: int | None = None
     source_file: str
     ingested_at: datetime = Field(default_factory=datetime.now)

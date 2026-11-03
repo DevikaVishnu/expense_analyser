@@ -73,3 +73,10 @@ def test_zelle_without_a_memo_gets_no_suggestion():
 def test_zelle_memo_extraction():
     assert zelle_memo('Zelle payment from AL for "wee order"; Conf# 9') == "wee order"
     assert zelle_memo("Zelle payment to AL Conf# 9") is None
+
+
+def test_travel_and_bank_fee_keywords():
+    known = KNOWN | {"Travel", "Bank Fees"}
+    assert suggest("CHECKCARD 0817 PRINCE HOTELS MINATOKU", "PRINCE HOTELS", {}, known).category == "Travel"
+    assert suggest("CHECKCARD 0821 HANEDAKUUKOU TOKYO", "HANEDAKUUKOU TOKYO", {}, known).category == "Travel"
+    assert suggest("Monthly Maintenance Fee", "MONTHLY MAINTENANCE", {}, known).category == "Bank Fees"
