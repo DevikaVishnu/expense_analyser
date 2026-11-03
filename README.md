@@ -142,7 +142,7 @@ All amounts are returned as integer cents. Formatting is left to the client.
 expense_reports/<account_id>/<document_type>/*.pdf
 ```
 
-For example, `expense_reports/NorthwindFederal_checking/bank_statement/` and `expense_reports/NorthwindFederal_checking/transaction_history/`.
+For example, `expense_reports/NorthwindFederal_checking/bank_statement/` and `expense_reports/NorthwindFederal_checking/transaction_history/`. (Bank names in this repo, like Northwind Federal and Contoso Bank, are fictitious placeholders.)
 
 One real account can have PDFs in more than one layout, such as a mailed statement and a web transaction-history export. So `account_id` (which account the money moved through) is kept separate from `document_type` (which layout the file uses). Every parser for the same account tags its output with the same `account_id`, so analysis groups correctly whichever format a transaction came from.
 
