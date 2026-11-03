@@ -1,4 +1,5 @@
 import argparse
+import tomllib
 from collections import defaultdict
 from pathlib import Path
 
@@ -10,6 +11,20 @@ from expense_analyser.storage import TransactionRepository
 
 DEFAULT_DB_PATH = "expenses.db"
 DEFAULT_EXPENSE_REPORTS_DIR = "expense_reports"
+
+# Optional, lives inside the (gitignored) statements folder, so folders
+# can keep the real bank's name locally while code and anything public
+# only ever use the placeholder account ids. One line per account:
+#     MyRealBank_checking = "NorthwindFederal_checking"
+ALIASES_FILE = "folder_aliases.toml"
+
+
+def load_folder_aliases(expense_reports_dir: Path) -> dict[str, str]:
+    path = expense_reports_dir / ALIASES_FILE
+    if not path.exists():
+        return {}
+    with path.open("rb") as f:
+        return {str(k): str(v) for k, v in tomllib.load(f).items()}
 
 
 def find_identical_transactions(transactions: list[Transaction]) -> list[list[Transaction]]:
@@ -40,6 +55,8 @@ def ingest_all(
     repo: TransactionRepository,
     registry: dict[str, type[StatementParser]] = PARSER_REGISTRY,
 ) -> None:
+    aliases = load_folder_aliases(expense_reports_dir)
+
     for account_dir in sorted(expense_reports_dir.iterdir()):
         if not account_dir.is_dir():
             continue
@@ -48,7 +65,8 @@ def ingest_all(
             if not doctype_dir.is_dir():
                 continue
 
-            registry_key = f"{account_dir.name}/{doctype_dir.name}"
+            account_id = aliases.get(account_dir.name, account_dir.name)
+            registry_key = f"{account_id}/{doctype_dir.name}"
             parser_cls = registry.get(registry_key)
 
             if parser_cls is None:

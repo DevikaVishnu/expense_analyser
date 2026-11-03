@@ -111,3 +111,13 @@ def test_ingest_all_warns_about_identical_transactions(tmp_path, capsys):
 
     assert "2 identical transactions" in capsys.readouterr().out
     assert len(repo.fetch_all()) == 1
+
+
+def test_ingest_all_uses_folder_aliases_to_find_the_parser(tmp_path):
+    _make_statement_folder(tmp_path, "MyRealBank_checking", "fake_doctype", "statement.pdf")
+    (tmp_path / "folder_aliases.toml").write_text('MyRealBank_checking = "FakeAccount"\n')
+    repo = TransactionRepository(":memory:")
+
+    ingest_all(tmp_path, repo, registry={"FakeAccount/fake_doctype": FakeParser})
+
+    assert len(repo.fetch_all()) == 1

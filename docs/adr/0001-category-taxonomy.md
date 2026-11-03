@@ -7,7 +7,7 @@
 
 Categories were added by hand, one at a time, as new merchants appeared during interactive categorization. After about 600 transactions, this caused the following problems:
 
-- **Categories were at different levels.** Some were types of spending (`Groceries`), some were merchants (`Uber`, `Tuition`, `Contoso Bank Expenses`), and some were modes of transport (`Subway`, `LIRR`). Every new merchant was tempted to become a new category.
+- **Categories were at different levels.** Some were types of spending (`Groceries`), some were merchants (`Uber`, the university's name, `Contoso Bank Expenses`), and some were modes of transport (`Subway`, `LIRR`). Every new merchant was tempted to become a new category.
 - **Some categories duplicated each other.** `Courses` / `Upskill` and `Shopping` / `Online purchases` meant the same thing. `NJT` was public transport but wasn't in the `Train` group.
 - **`Miscellaneous` was the 4th-largest category** (29 transactions, about $1,950), so it was hiding real information.
 - **Transfers were counted as spending.** `Contoso Bank Expenses` is money moved to the user's own Contoso Bank account. That isn't spending, and once both accounts are ingested it would be counted on both sides.
@@ -79,7 +79,7 @@ A one-off migration script rewrites both `transactions.category` and `merchant_r
 | Shopping | In-store (check these 4 transactions by hand) |
 | Gifts | Gifts |
 | Miscellaneous | Miscellaneous (then review all 29 of them) |
-| Tuition | Tuition |
+| (university name) | Tuition |
 | Income | Income |
 | Contoso Bank Expenses | Account Transfer, but only once Contoso Bank statements are ingested for every month (see below) |
 
