@@ -166,6 +166,10 @@ class TransactionRepository:
         row = cursor.fetchone()
         return row[0] if row else None
 
+    def get_all_merchant_rules(self) -> dict[str, str]:
+        cursor = self.connection.execute("SELECT normalized_description, category FROM merchant_rules")
+        return dict(cursor.fetchall())
+
     def set_merchant_rule(self, normalized_description: str, category: str) -> None:
         self.connection.execute(
             """

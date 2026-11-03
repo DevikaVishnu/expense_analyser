@@ -9,6 +9,8 @@ from expense_analyser.categorization import (
     _known_categories,
     _resolve_category,
     categorize_interactively,
+    group_by_merchant,
+    clean_merchant_key,
     normalize_description,
     recategorize,
     review_category,
@@ -173,7 +175,7 @@ def test_categorize_interactively_accepts_free_text_category():
 
 def test_categorize_interactively_skips_blank_response_with_no_suggestion():
     repo = TransactionRepository(":memory:")
-    repo.insert(_make_transaction())
+    repo.insert(_make_transaction(description="ACME WIDGETS 42"))
 
     with patch("builtins.input", lambda prompt="": ""):
         categorize_interactively(repo)
@@ -527,16 +529,16 @@ def test_normalize_description_returns_none_for_zelle():
     assert normalize_description('Zelle payment from ALEX for "pizza"; Conf# abc') is None
 
 
-def test_categorize_interactively_always_asks_for_zelle_and_saves_no_rule():
+def test_zelle_gets_a_suggestion_from_its_memo_but_never_a_rule():
     repo = TransactionRepository(":memory:")
     repo.insert(_make_transaction(description='Zelle payment to Alex for "Cabs"; Conf# a1'))
     repo.insert(_make_transaction(description='Zelle payment to Alex for "Dinner"; Conf# b2'))
-    responses = iter(["Uber", "Eat Out"])
 
-    with patch("builtins.input", lambda prompt="": next(responses)):
+    with patch("builtins.input", lambda prompt="": ""):  # accept all suggestions
         categorize_interactively(repo)
 
     assert sorted(t.category for t in repo.fetch_all()) == ["Eat Out", "Uber"]
+    assert repo.get_all_merchant_rules() == {}
 
 
 def test_to_investigate_does_not_create_a_merchant_rule():
@@ -544,11 +546,123 @@ def test_to_investigate_does_not_create_a_merchant_rule():
     repo.insert(_make_transaction(description="MYSTERY CO 123", transaction_date=date(2025, 1, 1)))
     repo.insert(_make_transaction(description="MYSTERY CO 123", transaction_date=date(2025, 2, 1)))
     investigate_number = str(CATEGORIES.index(INVESTIGATE_CATEGORY) + 1)
-    responses = iter([investigate_number, "skip"])
+
+    with patch("builtins.input", lambda prompt="": investigate_number):
+        categorize_interactively(repo)
+
+    assert repo.get_merchant_rule("MYSTERY CO") is None
+    assert [t.category for t in repo.fetch_all()] == [INVESTIGATE_CATEGORY, INVESTIGATE_CATEGORY]
+
+
+# --- grouping and reviewing suggestions ---
+
+
+def test_group_by_merchant_groups_same_key_and_keeps_zelle_separate():
+    transactions = [
+        _make_transaction(description="PURCHASE 1205 IC* INSTACART*ALDI X", transaction_date=date(2025, 1, 1)),
+        _make_transaction(description="PURCHASE 1219 IC* INSTACART*ALDI X", transaction_date=date(2025, 1, 2)),
+        _make_transaction(description='Zelle payment to A for "x"; Conf# 1'),
+        _make_transaction(description='Zelle payment to A for "y"; Conf# 2'),
+    ]
+
+    groups = group_by_merchant(transactions)
+
+    assert [len(g.transactions) for g in groups] == [2, 1, 1]
+    assert groups[0].key == "IC* INSTACART*ALDI"
+
+
+def test_one_answer_categorizes_every_transaction_from_a_merchant():
+    repo = TransactionRepository(":memory:")
+    for day in (1, 2, 3):
+        repo.insert(_make_transaction(description="ACME WIDGETS 42", transaction_date=date(2025, 1, day)))
+    prompts = []
+
+    def answer(prompt=""):
+        prompts.append(prompt)
+        return "Shopping"
+
+    with patch("builtins.input", answer):
+        categorize_interactively(repo)
+
+    assert len(prompts) == 1
+    assert [t.category for t in repo.fetch_all()] == ["Shopping"] * 3
+
+
+def test_enter_accepts_every_suggestion_in_one_go():
+    repo = TransactionRepository(":memory:")
+    repo.set_merchant_rule("STARBUCKS LIBRAR", "Eat Out")
+    repo.insert(_make_transaction(description="CHECKCARD 0821 STARBUCKS COFFEE JAPAN TOKYO"))
+    repo.insert(_make_transaction(description="CHECKCARD 1010 CVS/PHARMACY #123 ANYTOWN NY"))
+    prompts = []
+
+    def answer(prompt=""):
+        prompts.append(prompt)
+        return ""
+
+    with patch("builtins.input", answer):
+        categorize_interactively(repo)
+
+    assert len(prompts) == 1
+    categories = {t.description.split()[2]: t.category for t in repo.fetch_all()}
+    assert categories == {"STARBUCKS": "Eat Out", "CVS/PHARMACY": "Medicines"}
+    assert repo.get_merchant_rule("STARBUCKS COFFEE") == "Eat Out"
+
+
+def test_numbers_pull_suggestions_out_to_decide_by_hand():
+    repo = TransactionRepository(":memory:")
+    repo.insert(_make_transaction(description="PURCHASE 0205 CVS/PHARMACY #123", transaction_date=date(2025, 1, 1)))
+    repo.insert(_make_transaction(description="PURCHASE 0105 AMAZON MKTPL*X1 Amzn.com", transaction_date=date(2025, 1, 2)))
+    # Both suggestions are MEDIUM, so the list keeps insertion order
+    # (biggest group first, ties stable): 1 = CVS, 2 = AMAZON.
+    responses = iter(["2", "Groceries"])
 
     with patch("builtins.input", lambda prompt="": next(responses)):
         categorize_interactively(repo)
 
-    assert repo.get_merchant_rule("MYSTERY CO") is None
-    categories = sorted(t.category or "" for t in repo.fetch_all())
-    assert categories == ["", INVESTIGATE_CATEGORY]
+    categories = {t.transaction_date.day: t.category for t in repo.fetch_all()}
+    assert categories == {1: "Medicines", 2: "Groceries"}
+
+
+def test_unreadable_review_list_falls_back_to_asking_each():
+    repo = TransactionRepository(":memory:")
+    repo.insert(_make_transaction(description="PURCHASE 0205 CVS/PHARMACY #123"))
+    responses = iter(["banana", "Courses"])
+
+    with patch("builtins.input", lambda prompt="": next(responses)):
+        categorize_interactively(repo)
+
+    assert repo.fetch_all()[0].category == "Courses"
+
+
+def test_each_splits_a_merchant_into_one_question_per_transaction():
+    repo = TransactionRepository(":memory:")
+    repo.insert(_make_transaction(description="ACME WIDGETS 42", transaction_date=date(2025, 1, 1)))
+    repo.insert(_make_transaction(description="ACME WIDGETS 42", transaction_date=date(2025, 1, 2)))
+    responses = iter(["each", "Shopping", "Gifts"])
+
+    with patch("builtins.input", lambda prompt="": next(responses)):
+        categorize_interactively(repo)
+
+    categories = {t.transaction_date.day: t.category for t in repo.fetch_all()}
+    assert categories == {1: "Shopping", 2: "Gifts"}
+
+
+def test_normalize_description_blanks_order_ids_so_one_rule_covers_every_order():
+    first = normalize_description("PURCHASE 1016 AMAZON MKTPL*NM4EW9IV0 Amzn.com/billWA")
+    second = normalize_description("PURCHASE 1207 AMAZON MKTPL*BI8YD85X0 Amzn.com/billWA")
+    assert first == second == "AMAZON MKTPL*"
+
+
+def test_normalize_description_blanks_store_numbers():
+    assert normalize_description("CVS/PHARMACY #11 NEW YORK") == normalize_description("CVS/PHARMACY #02 BROOKLYN")
+
+
+def test_normalize_description_keeps_letter_only_suffixes():
+    assert normalize_description("TST*THAI TANIUM 657 Ctr Point") == "TST*THAI TANIUM"
+    assert normalize_description("IC* INSTACART*ALDI INSTACART.COMCA") == "IC* INSTACART*ALDI"
+
+
+def test_clean_merchant_key_matches_normalizing_the_full_description():
+    old_rule_key = "LYFT *1"  # saved before ids were stripped
+    assert clean_merchant_key(old_rule_key) == normalize_description("LYFT *1 RIDE SAT 4PM")
+    assert clean_merchant_key(clean_merchant_key(old_rule_key)) == clean_merchant_key(old_rule_key)

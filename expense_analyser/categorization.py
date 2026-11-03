@@ -6,10 +6,12 @@ choice as a rule, so the same merchant isn't asked about twice.
 
 import argparse
 import re
+from dataclasses import dataclass
 
 from expense_analyser.formatting import format_amount
 from expense_analyser.models import Transaction
 from expense_analyser.storage import TransactionRepository
+from expense_analyser.suggestions import HIGH, Suggestion, suggest
 
 DEFAULT_DB_PATH = "expenses.db"
 
@@ -110,17 +112,31 @@ NOISE_PREFIXES = re.compile(
 NO_RULE_PREFIXES = ("ZELLE ",)
 
 
+# Per-order and per-store ids inside a token: "AMAZON MKTPL*NM4EW9IV0",
+# "LYFT *1", "CVS/PHARMACY #11". Left in, every order would be a "new
+# merchant" and need its own rule. Replaced (not removed) so the token
+# count, and therefore which two tokens form the key, doesn't shift.
+ORDER_ID = re.compile(r"\*[A-Z0-9]*\d[A-Z0-9]*$")
+STORE_NUMBER = re.compile(r"^#\d+$")
+
+
 def normalize_description(description: str) -> str | None:
     """Merchant key: first two tokens after stripping NOISE_PREFIXES,
-    uppercased. Two tokens because processor prefixes like "TST*"
-    collide on the first token alone.
+    uppercased, with order/store ids blanked out. Two tokens because
+    processor prefixes like "TST*" collide on the first token alone.
 
     None means "never use a merchant rule for this", e.g. Zelle."""
     upper = description.upper().strip()
     if upper.startswith(NO_RULE_PREFIXES):
         return None
     tokens = NOISE_PREFIXES.sub("", upper).split()
-    return " ".join(tokens[:2])
+    return clean_merchant_key(" ".join(tokens[:2]))
+
+
+def clean_merchant_key(key: str) -> str:
+    """Blank out order/store ids in an already-built key. Idempotent, so
+    it can also re-key rules saved before ids were stripped."""
+    return " ".join(STORE_NUMBER.sub("#", ORDER_ID.sub("*", token)) for token in key.split())
 
 
 def save_merchant_rule(repo: TransactionRepository, description: str, category: str) -> None:
@@ -133,15 +149,51 @@ def save_merchant_rule(repo: TransactionRepository, description: str, category: 
     repo.set_merchant_rule(key, category)
 
 
-def categorize_interactively(repo: TransactionRepository) -> None:
-    """Prompt for every genuinely new uncategorized expense.
+@dataclass
+class MerchantGroup:
+    """Uncategorized transactions that share a merchant key, so one
+    answer covers all of them. Zelle payments have no merchant key, so
+    each is its own group."""
 
-    Income and known merchants (rule already saved) get auto-labeled
-    without asking — refunds ride along here too since they share a
-    description with the original purchase. Only a truly new merchant
-    stops and asks; the answer saves a merchant rule so it isn't asked
-    again. Use recategorize() to fix a rule that was wrong, instead of
-    reviewing transactions one by one here.
+    key: str | None
+    transactions: list[Transaction]
+    suggestion: Suggestion | None = None
+
+    @property
+    def label(self) -> str:
+        return self.key if self.key is not None else self.transactions[0].description
+
+    @property
+    def total(self) -> int:
+        return sum(txn.amount for txn in self.transactions)
+
+
+def group_by_merchant(transactions: list[Transaction]) -> list[MerchantGroup]:
+    groups: dict[str, MerchantGroup] = {}
+    ungrouped: list[MerchantGroup] = []
+    for txn in transactions:
+        key = normalize_description(txn.description)
+        if key is None:
+            ungrouped.append(MerchantGroup(key=None, transactions=[txn]))
+        else:
+            groups.setdefault(key, MerchantGroup(key=key, transactions=[])).transactions.append(txn)
+    # Biggest groups first: one answer there saves the most work.
+    return sorted([*groups.values(), *ungrouped], key=lambda g: -len(g.transactions))
+
+
+def categorize_interactively(repo: TransactionRepository) -> None:
+    """Categorize everything new with as few decisions as possible.
+
+    1. Income and merchants with a saved rule are labeled automatically.
+       Refunds ride along, since they share the original's description.
+    2. Everything else is grouped by merchant, so each merchant is one
+       decision however many transactions it has.
+    3. Merchants with a suggested category are listed together and can
+       all be accepted with a single Enter.
+    4. Only the rest are asked about one merchant at a time.
+
+    Every answer saves a merchant rule (except for Zelle and To
+    Investigate), so the same merchant isn't asked about again.
     """
     uncategorized = repo.fetch_uncategorized()
 
@@ -150,60 +202,169 @@ def categorize_interactively(repo: TransactionRepository) -> None:
         return
 
     known_categories = _known_categories(repo)
-    categorized_count = 0
-    auto_applied_count = 0
-    income_count = 0
+    income_count, auto_applied_count, remaining = _apply_automatic(repo, uncategorized)
 
-    for txn in uncategorized:
-        is_income = txn.amount >= 0 and any(
-            marker in txn.description.upper() for marker in INCOME_MARKERS
-        )
+    rules = repo.get_all_merchant_rules()
+    groups = group_by_merchant(remaining)
+    for group in groups:
+        first = group.transactions[0]
+        group.suggestion = suggest(first.description, group.key, rules, set(known_categories))
+
+    accepted, to_ask = _review_suggestions(groups)
+    accepted_count = sum(_apply_to_group(repo, g, g.suggestion.category) for g in accepted)
+
+    asked_count = 0
+    for position, group in enumerate(to_ask, start=1):
+        asked_count += _ask_about_group(repo, group, known_categories, position, len(to_ask))
+
+    print(
+        f"\nDone. Auto-labeled {income_count} income and {auto_applied_count} known-merchant "
+        f"transaction(s), accepted {accepted_count} suggested, categorized {asked_count} by hand, "
+        f"out of {len(uncategorized)} total."
+    )
+
+
+def _apply_automatic(
+    repo: TransactionRepository, transactions: list[Transaction]
+) -> tuple[int, int, list[Transaction]]:
+    """Label income and known merchants. Returns (income_count,
+    auto_applied_count, transactions still needing a decision)."""
+    income_count = auto_applied_count = 0
+    remaining: list[Transaction] = []
+
+    for txn in transactions:
+        is_income = txn.amount >= 0 and any(marker in txn.description.upper() for marker in INCOME_MARKERS)
         if is_income:
             repo.update_category(txn.id, INCOME_CATEGORY)
             income_count += 1
             continue
 
         key = normalize_description(txn.description)
-        suggested = repo.get_merchant_rule(key) if key is not None else None
-
-        amount_display = format_amount(txn.amount)
-
-        if suggested:
-            repo.update_category(txn.id, suggested)
+        rule = repo.get_merchant_rule(key) if key is not None else None
+        if rule:
+            repo.update_category(txn.id, rule)
             auto_applied_count += 1
-            print(f"{txn.transaction_date} | {amount_display} | {txn.description} -> {suggested} (auto)")
+            print(f"{txn.transaction_date} | {format_amount(txn.amount)} | {txn.description} -> {rule} (auto)")
             continue
 
-        print(f"\n{txn.transaction_date} | {amount_display} | {txn.description}")
-        options = ", ".join(f"{i + 1}) {c}" for i, c in enumerate(known_categories))
-        print(f"Categories: {options}")
-        response = input("Category (number, new name, or 'skip'): ").strip()
+        remaining.append(txn)
 
-        if response.lower() == "skip":
-            print("Skipped — will remain uncategorized.")
-            continue
-        elif response.isdigit() and 1 <= int(response) <= len(known_categories):
-            category = known_categories[int(response) - 1]
-        elif response:
-            # Match existing casing if this is a dupe, else it's new —
-            # remember it either way so it's numbered going forward.
-            category = _resolve_category(response, known_categories)
-            if category not in known_categories:
-                known_categories.append(category)
-        else:
-            print("No category entered, skipping.")
-            continue
+    return income_count, auto_applied_count, remaining
 
+
+def _review_suggestions(groups: list[MerchantGroup]) -> tuple[list[MerchantGroup], list[MerchantGroup]]:
+    """Show every suggestion in one numbered list and let the user accept
+    them all at once, or pick out the ones to decide themselves.
+    Returns (accepted, still_to_ask)."""
+    suggested = [g for g in groups if g.suggestion is not None]
+    unsuggested = [g for g in groups if g.suggestion is None]
+    if not suggested:
+        return [], groups
+
+    # High-confidence first, so the ones worth a closer look sit together.
+    suggested.sort(key=lambda g: (g.suggestion.confidence != HIGH, -len(g.transactions)))
+    count = sum(len(g.transactions) for g in suggested)
+    print(f"\nSuggested categories for {len(suggested)} merchant(s), {count} transaction(s):")
+    print("('?' = less certain, worth a glance)\n")
+    for i, group in enumerate(suggested, start=1):
+        mark = " " if group.suggestion.confidence == HIGH else "?"
+        print(
+            f"  {i:>3}. {mark} {_truncate(group.label, 38):<38} {len(group.transactions):>3} txn "
+            f"{format_amount(group.total):>11}  -> {group.suggestion.category:<17} ({group.suggestion.reason})"
+        )
+
+    response = input(
+        "\nPress Enter to accept all, type numbers to decide those yourself (e.g. 2,5,9), "
+        "or 'none' to decide all yourself: "
+    ).strip().lower()
+
+    if not response:
+        return suggested, unsuggested
+    if response == "none":
+        return [], suggested + unsuggested
+
+    picked = _parse_numbers(response, len(suggested))
+    if picked is None:
+        print("Couldn't read that list, so you'll decide each of them yourself.")
+        return [], suggested + unsuggested
+
+    accepted = [g for i, g in enumerate(suggested, start=1) if i not in picked]
+    rejected = [g for i, g in enumerate(suggested, start=1) if i in picked]
+    return accepted, rejected + unsuggested
+
+
+def _parse_numbers(response: str, upper_bound: int) -> set[int] | None:
+    numbers: set[int] = set()
+    for part in re.split(r"[,\s]+", response):
+        if not part:
+            continue
+        if not part.isdigit() or not 1 <= int(part) <= upper_bound:
+            return None
+        numbers.add(int(part))
+    return numbers or None
+
+
+def _ask_about_group(
+    repo: TransactionRepository,
+    group: MerchantGroup,
+    known_categories: list[str],
+    position: int,
+    total_groups: int,
+) -> int:
+    """Ask for one merchant's category. Returns how many transactions
+    were categorized."""
+    count = len(group.transactions)
+    print(f"\n[{position}/{total_groups}] {group.label}: {count} transaction(s), {format_amount(group.total)}")
+    for txn in group.transactions[:3]:
+        print(f"    {txn.transaction_date} | {format_amount(txn.amount):>10} | {txn.description}")
+    if count > 3:
+        print(f"    ... and {count - 3} more")
+
+    options = ", ".join(f"{i + 1}) {c}" for i, c in enumerate(known_categories))
+    print(f"Categories: {options}")
+
+    hints = ["number or new name"]
+    if group.suggestion:
+        hints.append(f"Enter = {group.suggestion.category}")
+    if count > 1:
+        hints.append("'each' = one at a time")
+    hints.append("'skip'")
+    response = input(f"Category ({', '.join(hints)}): ").strip()
+
+    if response.lower() == "each" and count > 1:
+        return sum(
+            _ask_about_group(
+                repo, MerchantGroup(group.key, [txn], group.suggestion), known_categories, position, total_groups
+            )
+            for txn in group.transactions
+        )
+
+    if not response and group.suggestion:
+        category = group.suggestion.category
+    elif response.lower() == "skip" or not response:
+        print("Skipped, left uncategorized.")
+        return 0
+    elif response.isdigit() and 1 <= int(response) <= len(known_categories):
+        category = known_categories[int(response) - 1]
+    else:
+        # Match existing casing if this is a dupe, else it's new.
+        # Remember it either way so it's numbered going forward.
+        category = _resolve_category(response, known_categories)
+        if category not in known_categories:
+            known_categories.append(category)
+
+    return _apply_to_group(repo, group, category)
+
+
+def _apply_to_group(repo: TransactionRepository, group: MerchantGroup, category: str) -> int:
+    for txn in group.transactions:
         repo.update_category(txn.id, category)
-        save_merchant_rule(repo, txn.description, category)
-        categorized_count += 1
+    save_merchant_rule(repo, group.transactions[0].description, category)
+    return len(group.transactions)
 
-    print(
-        f"\nCategorized {categorized_count} new expense(s), auto-applied "
-        f"{auto_applied_count} known merchant transaction(s), and "
-        f"auto-labeled {income_count} income transaction(s), out of "
-        f"{len(uncategorized)} total."
-    )
+
+def _truncate(text: str, width: int) -> str:
+    return text if len(text) <= width else text[: width - 1] + "…"
 
 
 def recategorize(repo: TransactionRepository, search_term: str) -> None:
