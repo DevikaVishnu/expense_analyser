@@ -150,3 +150,13 @@ Three rules keep this honest:
 ## Grid columns need `minmax(0, 1fr)` to shrink
 
 A CSS grid track sized `1fr` can't shrink below its content's minimum width. A long unbreakable line (a statement description with `white-space: nowrap`) made the first column wider than the screen and pushed the category picker and Confirm button out of view. `minmax(0, 1fr)` (plus `min-width: 0` on the grid item) lets the column shrink, so `text-overflow: ellipsis` gets a chance to work. This only showed up with real, long descriptions, and it was caught by driving the page in a real browser and looking at a screenshot rather than by the API tests.
+
+## A trip is a tag, not a category
+
+Holiday spending is still food, transport and shopping. Filing it all under one "Travel" category would answer "how much was the trip?" but lose "how much did I spend eating out?", and it would make August look like a month where you suddenly stopped buying groceries. So a trip is a second, independent label (`trip_id`): the category says *what* was bought, the trip says *why*. Reports split trip transactions out of regular spending (`spend_by_month_category_and_trip`) and show the trip as its own line, the same way Tuition is kept out of the headline number.
+
+## Use the purchase date, not the posting date
+
+Card charges post days after the purchase. On the real data, meals and airport purchases made on the last day of the trip (Aug 21) posted on Aug 24, after the trip's end date, while a regular subway fare posted on Aug 22. A plain date range on posting dates would have dropped the first and could easily include the second. Many banks print the purchase date in the description (`CHECKCARD 0821 ...`), so `purchase_date()` reads that, with one edge case: a December purchase posted in January belongs to the previous year.
+
+The date range still isn't the whole answer, because regular life continues during a trip: subscriptions renew, a course gets paid for, money moves between accounts. So the app *proposes* membership with a reason per transaction, and the user ticks or unticks. It's the same suggest-then-confirm pattern as categorization.

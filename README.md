@@ -112,6 +112,15 @@ The dashboard has a month sidebar, KPI tiles (total spend, transaction count, to
 
 **Import statements** (top right) loads any new PDFs from the statements folder and categorizes them. **Needs review** (top of the sidebar, with a count) lists every merchant whose transactions are uncategorized or carry an unconfirmed suggestion. Each row shows a few sample transactions, the suggested category with the reason for it (less certain ones are flagged "Worth a check"), a category picker, and a Confirm button. **Confirm all suggestions** accepts every pre-filled row at once. Choose **+ New category…** in the picker to create one.
 
+### Trips
+
+Holiday spending can be kept apart from regular spending without losing its categories: a dinner abroad is still Eat Out, it just doesn't inflate your regular Eat Out. Click **+ New trip** in the sidebar, give it a name and dates, and click **Find transactions**. The app proposes everything bought in that window, with a reason for each:
+
+- It goes by the **purchase date** printed in card descriptions (`CHECKCARD 0821 ...`), not the posting date, because charges can post days after you bought something.
+- **Regular payments** that carry on while you're away (subscriptions, courses, transfers, income, refunds) are proposed as *not* part of the trip.
+
+Tick or untick anything, then save. Trip spending is left out of the monthly total and the category chart, and shows as its own line (`Trip: <name>`) instead. Each trip has its own page with a category breakdown, a **Remove** button per transaction, and **Delete trip**, which puts everything back into regular spending.
+
 ## Architecture
 
 ```
@@ -128,6 +137,7 @@ PDF statement  --(parser)-->  Transaction  --(repository)-->  SQLite  -->  CLI r
 | [`storage.py`](expense_analyser/storage.py) | `TransactionRepository`, a thin SQLite wrapper with idempotent inserts. |
 | [`ingest.py`](expense_analyser/ingest.py) | Ingestion CLI: walks `expense_reports/`, looks up parsers, stores results. |
 | [`categorization.py`](expense_analyser/categorization.py) | Categorization CLI and merchant rules. Also defines `CATEGORY_GROUPS` and `SEPARATE_CATEGORIES`. |
+| [`trips.py`](expense_analyser/trips.py) | Trip proposals: purchase-date parsing and which transactions belong to a trip |
 | [`suggestions.py`](expense_analyser/suggestions.py) | Suggests a category for a merchant with no rule yet, from your own history, a keyword table, or a Zelle memo. Proposes only; never writes. |
 | [`reporting.py`](expense_analyser/reporting.py) | Spend reports for the terminal and CSV. |
 | [`formatting.py`](expense_analyser/formatting.py) | `format_amount`, the shared cents → dollar-string helper. |
@@ -154,6 +164,10 @@ All amounts are returned as integer cents. Formatting is left to the client.
 | `PATCH /api/transactions/{transaction_id}` | Updates a transaction's category and its merchant rule |
 | `GET /api/review` | Transactions waiting for review, grouped by merchant, each with its suggested category (if any) and the reason for it |
 | `POST /api/review/confirm` | Confirms one or more `{transaction_ids, category}` decisions and saves them as merchant rules. Checks every id before writing anything. |
+| `GET /api/trips`, `GET /api/trips/{id}` | Trips with totals; one trip's category breakdown and transactions |
+| `GET /api/trips/proposal?start=&end=` | Transactions bought in that window, each with a proposed include/exclude and the reason. Saves nothing. |
+| `POST /api/trips` | Creates a trip from a name, dates and the chosen transaction ids |
+| `DELETE /api/trips/{id}/transactions/{transaction_id}`, `DELETE /api/trips/{id}` | Moves one transaction, or the whole trip, back to regular spending |
 | `POST /api/import` | Ingests new statement PDFs from the statements folder (`EXPENSE_REPORTS_DIR`, default `expense_reports`), then auto-categorizes |
 
 ### Folder convention for statements
@@ -187,6 +201,7 @@ One real account can have PDFs in more than one layout, such as a mailed stateme
 - Spend reports (terminal and CSV)
 - FastAPI backend: months, categories, group breakdowns, transactions, live category updates
 - Web dashboard: statement import, a Needs review screen with one-click confirmation, KPI tiles, category breakdown, group drill-down, live category reassignment, dark mode
+- Trips: holiday spending reported apart from regular spending, proposed by purchase date and confirmed by you
 - Suggested categories are counted in totals right away and marked (dashed outline) until confirmed
 - Interactive architecture diagram linked to the source
 
