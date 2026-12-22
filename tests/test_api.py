@@ -37,20 +37,20 @@ def _clear_dependency_overrides():
 def test_list_months_returns_expenditure_and_separate_totals():
     repo = TransactionRepository(":memory:")
     repo.insert(_make_transaction(transaction_date=date(2026, 1, 5), amount=-500, category="Groceries"))
-    repo.insert(_make_transaction(transaction_date=date(2026, 1, 10), amount=-1190069, category="University Payments"))
+    repo.insert(_make_transaction(transaction_date=date(2026, 1, 10), amount=-842315, category="University Payments"))
 
     response = _client_with_repo(repo).get("/api/months")
 
     assert response.status_code == 200
     assert response.json() == [
-        {"month": "2026-01", "expenditure": -500, "separate_totals": {"University Payments": -1190069}}
+        {"month": "2026-01", "expenditure": -500, "separate_totals": {"University Payments": -842315}, "outflow_totals": {}}
     ]
 
 
 def test_list_month_categories_returns_breakdown_for_that_month():
     repo = TransactionRepository(":memory:")
     repo.insert(_make_transaction(transaction_date=date(2026, 1, 5), amount=-500, category="Groceries"))
-    repo.insert(_make_transaction(transaction_date=date(2026, 2, 5), amount=-300, category="Eat Out"))
+    repo.insert(_make_transaction(transaction_date=date(2026, 2, 5), amount=-300, category="Restaurants"))
 
     response = _client_with_repo(repo).get("/api/months/2026-01/categories")
 
@@ -76,13 +76,13 @@ def test_list_month_categories_rolls_up_train_group():
     response = _client_with_repo(repo).get("/api/months/2026-01/categories")
 
     assert response.status_code == 200
-    assert response.json() == [{"category": "Train", "total": -800}]
+    assert response.json() == [{"category": "Transportation", "total": -800}]
 
 
 def test_list_month_categories_excludes_income():
     repo = TransactionRepository(":memory:")
     repo.insert(_make_transaction(transaction_date=date(2026, 1, 5), amount=-500, category="Groceries"))
-    repo.insert(_make_transaction(transaction_date=date(2026, 1, 10), amount=265000, category=INCOME_CATEGORY))
+    repo.insert(_make_transaction(transaction_date=date(2026, 1, 10), amount=214000, category=INCOME_CATEGORY))
 
     response = _client_with_repo(repo).get("/api/months/2026-01/categories")
 
@@ -93,7 +93,7 @@ def test_list_month_categories_excludes_income():
 def test_list_month_categories_excludes_separate_categories():
     repo = TransactionRepository(":memory:")
     repo.insert(_make_transaction(transaction_date=date(2026, 1, 5), amount=-500, category="Groceries"))
-    repo.insert(_make_transaction(transaction_date=date(2026, 1, 10), amount=-1190069, category="University Payments"))
+    repo.insert(_make_transaction(transaction_date=date(2026, 1, 10), amount=-842315, category="University Payments"))
 
     response = _client_with_repo(repo).get("/api/months/2026-01/categories")
 
@@ -106,7 +106,7 @@ def test_list_group_members_returns_member_breakdown():
     repo.insert(_make_transaction(transaction_date=date(2026, 1, 5), amount=-500, category="Subway"))
     repo.insert(_make_transaction(transaction_date=date(2026, 1, 10), amount=-300, category="Amtrak"))
 
-    response = _client_with_repo(repo).get("/api/months/2026-01/categories/Train")
+    response = _client_with_repo(repo).get("/api/months/2026-01/categories/Transportation")
 
     assert response.status_code == 200
     body = {row["category"]: row["total"] for row in response.json()}
@@ -115,9 +115,9 @@ def test_list_group_members_returns_member_breakdown():
 
 def test_list_group_members_empty_for_non_group_category():
     repo = TransactionRepository(":memory:")
-    repo.insert(_make_transaction(transaction_date=date(2026, 1, 5), amount=-500, category="Groceries"))
+    repo.insert(_make_transaction(transaction_date=date(2026, 1, 5), amount=-500, category="Pottery"))
 
-    response = _client_with_repo(repo).get("/api/months/2026-01/categories/Groceries")
+    response = _client_with_repo(repo).get("/api/months/2026-01/categories/Pottery")
 
     assert response.status_code == 200
     assert response.json() == []
@@ -141,17 +141,17 @@ def test_update_transaction_category_updates_category_and_merchant_rule():
     txn = _make_transaction(description="UBER *TRIP 123")
     repo.insert(txn)
 
-    response = _client_with_repo(repo).patch(f"/api/transactions/{txn.id}", json={"category": "Uber"})
+    response = _client_with_repo(repo).patch(f"/api/transactions/{txn.id}", json={"category": "Rideshare & Taxis"})
 
     assert response.status_code == 200
-    assert response.json()["category"] == "Uber"
-    assert repo.get_merchant_rule("UBER *TRIP") == "Uber"
+    assert response.json()["category"] == "Rideshare & Taxis"
+    assert repo.get_merchant_rule("UBER *TRIP") == "Rideshare & Taxis"
 
 
 def test_update_transaction_category_404_for_unknown_id():
     repo = TransactionRepository(":memory:")
 
-    response = _client_with_repo(repo).patch(f"/api/transactions/{uuid4()}", json={"category": "Uber"})
+    response = _client_with_repo(repo).patch(f"/api/transactions/{uuid4()}", json={"category": "Rideshare & Taxis"})
 
     assert response.status_code == 404
 
@@ -160,9 +160,9 @@ def test_update_transaction_category_404_for_unknown_id():
 
 def test_review_lists_groups_with_suggestions():
     repo = TransactionRepository(":memory:")
-    repo.set_merchant_rule("STARBUCKS LIBRAR", "Eat Out")
-    repo.insert(_make_transaction(description="CHECKCARD 0821 STARBUCKS COFFEE TOKYO", transaction_date=date(2026, 1, 1)))
-    repo.insert(_make_transaction(description="CHECKCARD 0822 STARBUCKS COFFEE TOKYO", transaction_date=date(2026, 1, 2)))
+    repo.set_merchant_rule("STARBUCKS LIBRAR", "Restaurants")
+    repo.insert(_make_transaction(description="CHECKCARD 1021 STARBUCKS COFFEE LISBOA", transaction_date=date(2026, 1, 1)))
+    repo.insert(_make_transaction(description="CHECKCARD 1022 STARBUCKS COFFEE LISBOA", transaction_date=date(2026, 1, 2)))
     repo.insert(_make_transaction(description="MYSTERY SHOP 9", amount=-700))
     client = _client_with_repo(repo)
 
@@ -170,7 +170,7 @@ def test_review_lists_groups_with_suggestions():
 
     assert [g["label"] for g in groups] == ["STARBUCKS COFFEE", "MYSTERY SHOP"]
     assert len(groups[0]["transactions"]) == 2
-    assert groups[0]["suggestion"]["category"] == "Eat Out"
+    assert groups[0]["suggestion"]["category"] == "Restaurants"
     assert groups[0]["suggestion"]["confidence"] == "high"
     assert groups[1]["suggestion"] is None
     assert groups[1]["total"] == -700
@@ -228,13 +228,14 @@ def test_suggested_transactions_count_in_spending_before_confirmation():
     repo = TransactionRepository(":memory:")
     txn = _make_transaction(description="CHECKCARD 1010 CVS/PHARMACY #1", amount=-900)
     repo.insert(txn)
-    repo.suggest_category(txn.id, "Medicines")
+    repo.suggest_category(txn.id, "Pharmacy")
     client = _client_with_repo(repo)
 
     categories = client.get("/api/months/2026-01/categories").json()
 
-    assert {"category": "Medicines", "total": -900} in categories
-    assert client.get("/api/review").json()[0]["suggestion"]["category"] == "Medicines"
+    # Shown under its group, Health & Wellness.
+    assert {"category": "Health & Wellness", "total": -900} in categories
+    assert client.get("/api/review").json()[0]["suggestion"]["category"] == "Pharmacy"
 
 
 def test_import_ingests_and_auto_categorizes(tmp_path):
@@ -269,9 +270,9 @@ def test_import_reports_missing_folder(tmp_path):
 
 def _trip_repo():
     repo = TransactionRepository(":memory:")
-    hotel = _make_transaction(description="CHECKCARD 0815 HOTEL TOKYO", transaction_date=date(2026, 8, 17), amount=-3000, category="Travel")
-    sub = _make_transaction(description="LINKEDIN", transaction_date=date(2026, 8, 12), amount=-999, category="Subscriptions")
-    home = _make_transaction(description="GROCER", transaction_date=date(2026, 8, 2), amount=-500, category="Groceries")
+    hotel = _make_transaction(description="CHECKCARD 1015 HOTEL LISBOA", transaction_date=date(2026, 10, 17), amount=-3000, category="Travel")
+    sub = _make_transaction(description="LINKEDIN", transaction_date=date(2026, 10, 12), amount=-999, category="Subscriptions")
+    home = _make_transaction(description="GROCER", transaction_date=date(2026, 10, 2), amount=-500, category="Groceries")
     for t in (hotel, sub, home):
         repo.insert(t)
     return repo, hotel, sub, home
@@ -281,14 +282,14 @@ def test_trip_proposal_then_create_then_view():
     repo, hotel, sub, _ = _trip_repo()
     client = _client_with_repo(repo)
 
-    proposal = client.get("/api/trips/proposal", params={"start": "2026-08-10", "end": "2026-08-21"}).json()
+    proposal = client.get("/api/trips/proposal", params={"start": "2026-10-10", "end": "2026-10-21"}).json()
     included = [c["transaction"]["id"] for c in proposal if c["include"]]
     assert included == [str(hotel.id)]
     assert {c["transaction"]["id"]: c["reason"] for c in proposal}[str(sub.id)] == "regular payment (Subscriptions)"
 
     created = client.post(
         "/api/trips",
-        json={"name": "Japan", "start_date": "2026-08-10", "end_date": "2026-08-21", "transaction_ids": included},
+        json={"name": "Lisbon", "start_date": "2026-10-10", "end_date": "2026-10-21", "transaction_ids": included},
     )
     assert created.status_code == 201
     trip = created.json()
@@ -298,17 +299,17 @@ def test_trip_proposal_then_create_then_view():
     assert detail["categories"] == [{"category": "Travel", "total": -3000}]
 
     month = client.get("/api/months").json()
-    assert month == [{"month": "2026-08", "expenditure": -1499, "separate_totals": {"Trip: Japan": -3000}}]
+    assert month == [{"month": "2026-10", "expenditure": -1499, "separate_totals": {"Trip: Lisbon": -3000}, "outflow_totals": {}}]
 
 
 def test_trip_names_must_be_unique_and_dates_ordered():
     repo, hotel, _, _ = _trip_repo()
     client = _client_with_repo(repo)
-    body = {"name": "Japan", "start_date": "2026-08-10", "end_date": "2026-08-21", "transaction_ids": [str(hotel.id)]}
+    body = {"name": "Lisbon", "start_date": "2026-10-10", "end_date": "2026-10-21", "transaction_ids": [str(hotel.id)]}
 
     assert client.post("/api/trips", json=body).status_code == 201
-    assert client.post("/api/trips", json=body | {"name": "japan"}).status_code == 409
-    assert client.post("/api/trips", json=body | {"name": "Back", "end_date": "2026-08-01"}).status_code == 422
+    assert client.post("/api/trips", json=body | {"name": "lisbon"}).status_code == 409
+    assert client.post("/api/trips", json=body | {"name": "Back", "end_date": "2026-10-01"}).status_code == 422
 
 
 def test_remove_one_transaction_and_delete_trip():
@@ -316,7 +317,7 @@ def test_remove_one_transaction_and_delete_trip():
     client = _client_with_repo(repo)
     trip = client.post(
         "/api/trips",
-        json={"name": "Japan", "start_date": "2026-08-10", "end_date": "2026-08-21", "transaction_ids": [str(hotel.id)]},
+        json={"name": "Lisbon", "start_date": "2026-10-10", "end_date": "2026-10-21", "transaction_ids": [str(hotel.id)]},
     ).json()
 
     assert client.delete(f"/api/trips/{trip['id']}/transactions/{hotel.id}").status_code == 204
@@ -324,3 +325,60 @@ def test_remove_one_transaction_and_delete_trip():
     assert client.delete(f"/api/trips/{trip['id']}/transactions/{hotel.id}").status_code == 404
     assert client.delete(f"/api/trips/{trip['id']}").status_code == 204
     assert client.get("/api/trips").json() == []
+
+
+def test_import_with_an_unreadable_statement_keeps_the_rest_and_says_so(tmp_path):
+    from expense_analyser.api import get_expense_reports_dir, get_parser_registry
+    from tests.test_ingest import SometimesBrokenParser, _statements
+
+    from expense_analyser.categorization import save_merchant_rule
+
+    _statements(tmp_path, "a_jan.pdf", "bad_feb.pdf")
+    repo = TransactionRepository(":memory:")
+    for day in (1, 2):
+        save_merchant_rule(repo, f"a_jan purchase {day}", "Groceries")
+    client = _client_with_repo(repo)
+    app.dependency_overrides[get_expense_reports_dir] = lambda: tmp_path
+    app.dependency_overrides[get_parser_registry] = lambda: {"FakeAccount/fake_doctype": SometimesBrokenParser}
+
+    response = client.post("/api/import")
+
+    # An error status, so the dashboard shows the message instead of a
+    # plain "Imported" toast; the message says what was kept.
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert detail.startswith("Imported 2 new transaction(s), but 1 statement(s) couldn't be read")
+    assert "bad_feb.pdf" in detail
+    # The statements that were read are still categorized from the rule.
+    assert [t.category for t in repo.fetch_all()] == ["Groceries", "Groceries"]
+
+
+def test_import_lists_skipped_folders(tmp_path):
+    from expense_analyser.api import get_expense_reports_dir, get_parser_registry
+    from tests.test_ingest import FakeParser, _statements
+
+    _statements(tmp_path, "jan.pdf")
+    (tmp_path / "OtherBank" / "bank_statement").mkdir(parents=True)
+    client = _client_with_repo(TransactionRepository(":memory:"))
+    app.dependency_overrides[get_expense_reports_dir] = lambda: tmp_path
+    app.dependency_overrides[get_parser_registry] = lambda: {"FakeAccount/fake_doctype": FakeParser}
+
+    result = client.post("/api/import").json()
+
+    assert result["added"] == 1
+    assert result["skipped"] == [
+        {"path": "OtherBank/bank_statement", "reason": "no parser registered for 'OtherBank/bank_statement'"}
+    ]
+
+
+def test_import_reports_an_invalid_aliases_file(tmp_path):
+    from expense_analyser.api import get_expense_reports_dir
+
+    (tmp_path / "folder_aliases.toml").write_text("this is = not = toml")
+    client = _client_with_repo(TransactionRepository(":memory:"))
+    app.dependency_overrides[get_expense_reports_dir] = lambda: tmp_path
+
+    response = client.post("/api/import")
+
+    assert response.status_code == 400
+    assert "isn't valid TOML" in response.json()["detail"]

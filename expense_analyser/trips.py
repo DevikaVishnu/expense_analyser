@@ -9,7 +9,7 @@ alone gets it wrong in both directions:
 - Card charges can post days after the purchase. A meal bought on the
   last day of the trip may post after the trip's end date, so
   membership uses the purchase date printed in the description
-  ("CHECKCARD 0821 ...") when there is one.
+  ("CHECKCARD 1021 ...") when there is one.
 - Regular payments keep happening during a trip (subscriptions, a
   course, transfers, income). Those stay in regular spending.
 """
@@ -18,19 +18,17 @@ import re
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from expense_analyser.categorization import INCOME_CATEGORY, SEPARATE_CATEGORIES, TRANSFER_CATEGORY
+from expense_analyser import taxonomy
 from expense_analyser.models import Transaction
 from expense_analyser.storage import TransactionRepository
 
 # Card purchases print the purchase date (MMDD) after the transaction
-# type: "CHECKCARD 0821 HANEDAKUUKOU TOKYO", "PURCHASE 0819 UBER *TRIP".
+# type: "CHECKCARD 1021 AIRPORT DUTY FREE LISBOA", "PURCHASE 1019 UBER *TRIP".
 PURCHASE_DATE = re.compile(r"^(?:CHECKCARD|PURCHASE)\s+(?P<month>\d{2})(?P<day>\d{2})\b")
 
 # How long after a trip a charge from it can still post.
 POSTING_LAG = timedelta(days=10)
 
-# Categories that keep running whether or not you're travelling.
-REGULAR_CATEGORIES = {"Subscriptions", "Courses", "Upskill", "Bank Fees", INCOME_CATEGORY, TRANSFER_CATEGORY}
 
 
 def purchase_date(txn: Transaction) -> date:
@@ -73,10 +71,13 @@ def propose_trip_transactions(repo: TransactionRepository, start: date, end: dat
 def _proposal(txn: Transaction) -> tuple[bool, str]:
     if txn.trip_id is not None:
         return False, "already part of another trip"
-    if txn.category in REGULAR_CATEGORIES:
-        return False, f"regular payment ({txn.category})"
-    if txn.category in SEPARATE_CATEGORIES:
+    kind = taxonomy.kind_of(txn.category)
+    if kind == taxonomy.SEPARATE:
         return False, f"kept separate already ({txn.category})"
+    # Bills, fees, schooling, income and transfers keep running whether
+    # or not you're travelling.
+    if kind in (taxonomy.INCOME, taxonomy.TRANSFER) or taxonomy.group_of(txn.category) in taxonomy.REGULAR_GROUPS:
+        return False, f"regular payment ({txn.category})"
     if txn.amount > 0:
         return False, "money coming in"
     return True, "bought during the trip"

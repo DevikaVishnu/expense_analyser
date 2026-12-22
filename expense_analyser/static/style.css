@@ -389,9 +389,12 @@ td.desc {
   height: 9px;
 }
 
+/* Fixed, not absolute: the cards and shell clip with overflow: hidden,
+   which cut off pickers opened near the bottom. openDropdown() places it. */
 .dd {
-  position: absolute;
-  z-index: 5;
+  position: fixed;
+  z-index: 50;
+  overflow-y: auto;
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: 6px;

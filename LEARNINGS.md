@@ -97,7 +97,7 @@ Three ways to check a workflow is actually correct, in increasing order of confi
 3. Push it and watch the Actions tab. The only real ground truth — GitHub validates the YAML itself (a malformed file shows "Invalid workflow file" instead of running), and a valid one gives a genuine pass/fail from an actual run, not a simulation.
 ## Merchant-key collisions come from boilerplate prefixes
 
-A merchant rule is keyed on the first two words of a description. That works until the first words describe *how* the money moved instead of *who* got it. On Northwind Federal, both transfers to Contoso Bank and tuition payments start with `EFT AUTOMATED CLEARING`, so they shared the key `EFT AUTOMATED`. When that rule was last set to University Payments, the next $500 transfer was silently filed as tuition. Contoso Bank has the same problem in a worse form: `PURCHASE 1205 ...` would key on the purchase date, so every card purchase made on the same day would share one rule.
+A merchant rule is keyed on the first two words of a description. That works until the first words describe *how* the money moved instead of *who* got it. On Northwind Federal, both transfers to Contoso Bank and tuition payments start with `EFT AUTOMATED CLEARING`, so they shared the key `EFT AUTOMATED`. When that rule was last set to University Payments, the next transfer was silently filed as tuition. Contoso Bank has the same problem in a worse form: `PURCHASE 1205 ...` would key on the purchase date, so every card purchase made on the same day would share one rule.
 
 Fix: strip known prefixes (`NOISE_PREFIXES`) before taking the key. A side benefit is that the same merchant now gets the same key at both banks (`UBER *TRIP`), so rules learned on one account carry over to the other.
 
@@ -107,7 +107,7 @@ Some transactions have no meaningful merchant at all. A Zelle payment's category
 
 Money moved from Northwind Federal to Contoso Bank shows up twice: as money going out of one account and money coming into the other. While only Northwind Federal was ingested, counting the outgoing transfer as spending was the best available approximation. Once the Contoso Bank purchases are ingested too, the real spending is those purchases. Counting the transfer as well would count the same money twice.
 
-So both sides are labeled `Account Transfer` and left out of every spending total. A simple sanity check: across all accounts, `Account Transfer` amounts should sum to zero ($2,210 out of Northwind Federal, $2,210 into Contoso Bank). If they don't, one side of a transfer is missing or mislabeled. That check is how the $500 transfer mislabeled as tuition was found.
+So both sides are labeled `Account Transfer` and left out of every spending total. A simple sanity check: across all accounts, `Account Transfer` amounts should sum to zero (for example, $1,000 out of Northwind Federal and $1,000 into Contoso Bank). If they don't, one side of a transfer is missing or mislabeled. That check is how the transfer mislabeled as tuition was found.
 
 The switch has to happen for every month at once. Excluding the transfers before the Contoso Bank purchases are ingested understates spending, and counting both overstates it.
 

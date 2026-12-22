@@ -1,2 +1,42 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "expense-analyser"
+dynamic = ["version"]
+description = "Analyse bank statement PDFs locally: categorized monthly spending, a local dashboard and a JSON command line."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+# Lower bounds are the versions v0.1.0 was tested with. pdfplumber is
+# capped at its minor version because text extraction changes would
+# silently change what the statement parsers read.
+dependencies = [
+    "pdfplumber>=0.11.10,<0.12",
+    "pydantic>=2.13,<3",
+    "fastapi>=0.139.2,<1",
+    "uvicorn[standard]>=0.51,<1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=9.1,<10", "httpx>=0.28.1,<0.29"]
+
+[project.scripts]
+expense-analyser = "expense_analyser.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/DevikaVishnu/expense_analyser"
+
+[tool.setuptools]
+packages = ["expense_analyser", "expense_analyser.parsers"]
+
+[tool.setuptools.dynamic]
+version = { attr = "expense_analyser.__version__" }
+
+[tool.setuptools.package-data]
+expense_analyser = ["static/*"]
+
 [tool.pytest.ini_options]
 pythonpath = ["."]

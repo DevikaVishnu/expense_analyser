@@ -8,7 +8,7 @@
 
 Expense Analyser reads the PDF statements you download from your bank, puts every transaction from every account into one place, sorts them into categories, and shows your spending month by month in a dashboard that runs on your own computer. Your statements and data never leave your machine.
 
-![Demo: browsing a category breakdown, opening a sub-category breakdown, reassigning a transaction's category live, switching months, and toggling dark mode](docs/demo.gif)
+![Demo, using made-up data: opening the Dining group to see Restaurants and Coffee Shops, filing an uncategorized purchase under Home Maintenance as the Housing total updates, viewing a month with taxes and a trip kept separate and a credit card payment listed as a cash outflow, opening the Lisbon trip, and switching to dark mode](docs/demo.gif)
 
 *(Demo uses fabricated data, not real statements.)*
 
@@ -16,7 +16,7 @@ Expense Analyser reads the PDF statements you download from your bank, puts ever
 
 - **Reads bank statement PDFs.** No bank login, no third-party aggregator. Download your monthly statements, drop them in a folder, click Import.
 - **Categorizes for you, and learns.** Merchants you've categorized before are filed automatically. New ones get a suggested category based on your own history, so most months you only confirm a short list.
-- **Shows your real spending.** Transfers between your own accounts, income, and big one-off payments (like university payments) are kept out of your monthly total, so months compare fairly. They're still shown, in a separate tile.
+- **Shows your real spending.** Transfers between your own accounts, income, and big one-off payments (like tuition and taxes) are kept out of your monthly total, so months compare fairly. They're still shown, in a separate tile.
 - **Keeps trips separate.** Mark a holiday, and its spending is reported on its own instead of inflating that month's food and transport.
 - **Combines accounts.** Several bank accounts end up in one history, and money moved between them isn't counted as spending.
 
@@ -99,16 +99,23 @@ Suggestions never invent new categories and never become rules until you confirm
 
 | Kind | Examples | In Total spend? |
 |---|---|---|
-| Regular spending | Groceries, Eat Out, Subscriptions | Yes |
-| Kept separate | University Payments, trips | No, shown in the **Kept separate** tile |
+| Regular spending | Groceries, Restaurants, Subscriptions | Yes |
+| Kept separate | Tuition & Fees, Taxes, trips | No, shown in the **Kept separate** tile |
+| Cash outflows | Credit Card Payments, Cash Withdrawal | No, listed on their own: see below |
 | Transfers between your accounts | `Account Transfer` | No. The spending happens later, from the other account. |
 | Income | Salary, deposits | No |
+
+**Cash outflows.** A checking statement shows a credit card payment or an ATM withdrawal as one amount, not what it bought. These are listed apart from spending so nothing is counted twice, which means your Total spend leaves out anything you bought by card or with cash. Card statements aren't supported yet.
+
+**Categories.** 41 categories in 15 groups, plus Income and Account Transfer (groups: Groceries, Dining, Transportation, Travel, Shopping, Housing, Bills & Utilities, Health & Wellness, Personal Care, Entertainment, Education, Gifts & Donations, Family & Pets, Fees & Finance, Other). A month shows groups; click one to see its categories. `expense-analyser categories` lists them all with definitions. You can still create your own.
+
+**Upgrading from older category names.** Names from earlier versions (Eat Out, Uber, University Payments, Subway, …) keep working and report the same totals. To rename them, run `expense-analyser --data-dir DIR migrate-categories` to preview, then add `--apply`. It backs up the database first, checks every month's totals are unchanged, and undoes everything if they aren't. Subway, LIRR and other transit lines stay as they are unless you add `--merge-transit`. See [ADR 0002](docs/adr/0002-default-taxonomy-and-migration.md).
 
 Two special categories: **To Investigate**, for anything you don't recognize yet (it counts as spending, but never becomes a rule), and **Miscellaneous**, for small things with no better home.
 
 ## Supported statements
 
-Each statement layout has its own small parser. The repo ships with two, for US checking-account statements:
+Each statement layout has its own small parser. The repo ships with two, for US checking-account statements (limitations are listed in [`statement-formats.md`](skill/expense-analyser/references/statement-formats.md)):
 
 | Folder | Parser |
 |---|---|
@@ -146,11 +153,36 @@ Run each as `python3 -m expense_analyser.<command> <options>`:
 | `categorization --review-category "Groceries"` | Show every transaction in a category with a running total, and move outliers elsewhere. |
 | `ingest --expense-reports-dir <folder> --db-path <folder>/expenses.db` | Use a different statements folder or database. The database's folder must already exist. |
 
+## For scripts and AI agents
+
+`expense-analyser` is a second command line over the same code, made for scripts and AI agents. It never asks questions, and every command prints one JSON object. Install it with pip (Python 3.11+):
+
+```bash
+pip install "https://github.com/DevikaVishnu/expense_analyser/archive/refs/tags/v0.1.0.tar.gz"
+# or, from a checkout: pip install .
+```
+
+Every command needs a data directory, from `--data-dir` or `EXPENSE_ANALYSER_DATA_DIR`. It uses the same layout as this repo (`expense_reports/`, `expenses.db`, `reports/`), so pointing it at your checkout uses your existing data.
+
+```bash
+expense-analyser --data-dir ~/expense-analyser-data init       # create the folders
+expense-analyser --data-dir ~/expense-analyser-data import     # exit 2 if some statements couldn't be read
+expense-analyser --data-dir ~/expense-analyser-data review     # counts; --details lists merchants and ids
+expense-analyser --data-dir ~/expense-analyser-data confirm --set ID=Groceries
+expense-analyser --data-dir ~/expense-analyser-data report --month 2026-01
+expense-analyser --data-dir ~/expense-analyser-data dashboard  # the dashboard, on 127.0.0.1
+```
+
+Its output is private by default: counts, totals and category names only. Merchant names and statement text appear only with `--details`. It never confirms a suggested category on its own: `confirm` takes a category per merchant, or accepts all suggestions only with the `review_token` of the list that was shown. Only `import` creates a database, so a mistyped path can't produce empty reports.
+
+The [`skill/`](skill/) folder packages this as an agent skill for Claude Code, Codex and other agents that read `SKILL.md`. `python3 skill/build_zip.py` checks it against Agensi's packaging rules and builds the upload ZIP.
+
 ## Privacy
 
 - Everything runs locally. No bank credentials, no external services, no telemetry.
 - Your data is one SQLite file, `expenses.db`, in the project folder.
 - `expense_reports/` and `*.db` are gitignored, so statements and transactions can't be committed by accident.
+- When an AI agent runs `expense-analyser`, it sees only the command output: totals by default, merchant names only with `--details`. The dashboard never passes through the agent.
 
 ## For developers
 
@@ -190,12 +222,14 @@ PDF statement --(parser)--> Transaction --(repository)--> SQLite --> CLI reports
 | [`trips.py`](expense_analyser/trips.py) | Trip proposals: purchase-date parsing and which transactions belong to a trip. |
 | [`reporting.py`](expense_analyser/reporting.py) | Spending reports for the terminal and CSV. |
 | [`api.py`](expense_analyser/api.py) + [`static/`](expense_analyser/static) | FastAPI backend and a vanilla JS frontend with no framework or charting library. |
+| [`cli.py`](expense_analyser/cli.py) | `expense-analyser`, the JSON command line for scripts and agents. |
 
 ### Reporting rules
 
 - Amounts are summed **net of refunds** within each category and month.
-- The monthly total is **regular spending, not cash flow**: `Income`, `Account Transfer`, `SEPARATE_CATEGORIES` (e.g. University Payments) and trip transactions are left out, and the last two are reported on their own lines.
-- **Category groups** roll related categories into one line (Subway, Amtrak and LIRR show as `Train`) while each transaction keeps its real category. A group's drill-down shows each member's **net** total, so a refund larger than its charge stays visible.
+- Categories, groups and kinds are defined once, in [`taxonomy.py`](expense_analyser/taxonomy.py).
+- The monthly total is **regular spending, not cash flow**: `income` and `transfer` kinds are left out; `separate` kinds (Tuition & Fees, Taxes), trips and `outflow` kinds (Credit Card Payments, Cash Withdrawal) are left out and reported on their own lines.
+- **Groups** roll regular-spending categories into one line (Restaurants and Coffee Shops show as `Dining`) while each transaction keeps its real category. A group's drill-down shows each member's **net** total, so a refund larger than its charge stays visible.
 
 ### API
 
@@ -203,10 +237,11 @@ All amounts are integer cents. Interactive docs are at <http://127.0.0.1:8000/do
 
 | Endpoint | Returns |
 |---|---|
-| `GET /api/months` | Regular spending and kept-separate totals per month |
-| `GET /api/categories` | Every known category |
-| `GET /api/months/{month}/categories` | A month's regular spending by category |
-| `GET /api/months/{month}/categories/{group}` | A category group's members for that month |
+| `GET /api/months` | Regular spending, kept-separate and cash outflow totals per month |
+| `GET /api/taxonomy` | Groups, categories, kinds and legacy names |
+| `GET /api/categories` | Every category you can pick |
+| `GET /api/months/{month}/categories` | A month's regular spending by group |
+| `GET /api/months/{month}/categories/{group}` | A group's categories for that month |
 | `GET /api/months/{month}/transactions` | That month's transactions |
 | `PATCH /api/transactions/{transaction_id}` | Updates a transaction's category and its merchant rule |
 | `POST /api/import` | Ingests new PDFs from `EXPENSE_REPORTS_DIR` (default `expense_reports`), then auto-categorizes |

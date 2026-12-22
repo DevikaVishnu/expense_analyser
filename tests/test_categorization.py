@@ -24,7 +24,7 @@ def _make_transaction(**overrides) -> Transaction:
     defaults = dict(
         account_id="test",
         transaction_date=date(2025, 1, 1),
-        description="UBER *TRIP 706 MISSION ST",
+        description="UBER *TRIP 100 MAIN ST",
         amount=-500,
         currency="USD",
         source_file="test.pdf",
@@ -41,7 +41,7 @@ def _no_input_expected(prompt=""):
 
 
 def test_normalize_description_takes_first_two_tokens():
-    assert normalize_description("UBER *TRIP 706 MISSION ST") == "UBER *TRIP"
+    assert normalize_description("UBER *TRIP 100 MAIN ST") == "UBER *TRIP"
 
 
 def test_normalize_description_distinguishes_shared_prefix_merchants():
@@ -62,7 +62,7 @@ def test_normalize_description_handles_single_token():
 
 
 def test_resolve_category_matches_existing_case_insensitively():
-    assert _resolve_category("shopping", ["Shopping", "Groceries"]) == "Shopping"
+    assert _resolve_category("pottery", ["Pottery", "Groceries"]) == "Pottery"
 
 
 def test_resolve_category_returns_unchanged_when_no_match():
@@ -88,10 +88,10 @@ def test_known_categories_includes_fixed_categories():
 
 def test_known_categories_includes_previously_used_free_text_categories():
     repo = TransactionRepository(":memory:")
-    txn = _make_transaction(category="Shopping")
+    txn = _make_transaction(category="Pottery")
     repo.insert(txn)
 
-    assert "Shopping" in _known_categories(repo)
+    assert "Pottery" in _known_categories(repo)
 
 
 def test_known_categories_excludes_income_category():
@@ -106,16 +106,16 @@ def test_known_categories_deduplicates_case_insensitively():
     repo.insert(_make_transaction(category="shopping"))
 
     known = _known_categories(repo)
-    assert known.count("shopping") + known.count("Shopping") == 1
+    assert known.count("shopping") + known.count("Pottery") == 1
 
 
 # --- category groups ---
 
 
 def test_group_for_category_returns_group_name_for_a_member():
-    assert _group_for_category("Subway") == "Train"
-    assert _group_for_category("Amtrak") == "Train"
-    assert _group_for_category("LIRR") == "Train"
+    assert _group_for_category("Subway") == "Transportation"
+    assert _group_for_category("Amtrak") == "Transportation"
+    assert _group_for_category("LIRR") == "Transportation"
 
 
 def test_group_for_category_returns_unchanged_for_ungrouped_category():
@@ -123,7 +123,7 @@ def test_group_for_category_returns_unchanged_for_ungrouped_category():
 
 
 def test_train_is_not_in_categories_since_it_became_a_group_name():
-    assert "Train" not in CATEGORIES
+    assert "Transportation" not in CATEGORIES
 
 
 # --- categorize_interactively ---
@@ -141,24 +141,24 @@ def test_categorize_interactively_assigns_category_by_number():
     repo = TransactionRepository(":memory:")
     repo.insert(_make_transaction())
 
-    uber_number = str(CATEGORIES.index("Uber") + 1)
+    uber_number = str(CATEGORIES.index("Rideshare & Taxis") + 1)
     with patch("builtins.input", lambda prompt="": uber_number):
         categorize_interactively(repo)
 
     result = repo.fetch_all()[0]
-    assert result.category == "Uber"
-    assert repo.get_merchant_rule("UBER *TRIP") == "Uber"
+    assert result.category == "Rideshare & Taxis"
+    assert repo.get_merchant_rule("UBER *TRIP") == "Rideshare & Taxis"
 
 
 def test_categorize_interactively_auto_applies_known_merchant_rule_without_prompting():
     repo = TransactionRepository(":memory:")
-    repo.set_merchant_rule("UBER *TRIP", "Uber")
+    repo.set_merchant_rule("UBER *TRIP", "Rideshare & Taxis")
     repo.insert(_make_transaction())
 
     with patch("builtins.input", _no_input_expected):
         categorize_interactively(repo)
 
-    assert repo.fetch_all()[0].category == "Uber"
+    assert repo.fetch_all()[0].category == "Rideshare & Taxis"
 
 
 def test_categorize_interactively_accepts_free_text_category():
@@ -195,7 +195,7 @@ def test_categorize_interactively_explicit_skip_command():
 
 def test_categorize_interactively_auto_labels_deposit_as_income():
     repo = TransactionRepository(":memory:")
-    repo.insert(_make_transaction(description="DEPOSIT Incoming Wire Transfer-123", amount=265000))
+    repo.insert(_make_transaction(description="DEPOSIT Incoming Wire Transfer-123", amount=214000))
 
     with patch("builtins.input", _no_input_expected):
         categorize_interactively(repo)
@@ -205,7 +205,7 @@ def test_categorize_interactively_auto_labels_deposit_as_income():
 
 def test_categorize_interactively_auto_labels_check_deposit_as_income():
     repo = TransactionRepository(":memory:")
-    repo.insert(_make_transaction(description="EFT FISERVIP CHECK DEP Remote Chk Dep 260508", amount=10000))
+    repo.insert(_make_transaction(description="EFT FISERVIP CHECK DEP Remote Chk Dep 260115", amount=10000))
 
     with patch("builtins.input", _no_input_expected):
         categorize_interactively(repo)
@@ -242,13 +242,13 @@ def test_categorize_interactively_newly_typed_category_available_for_next_transa
     repo.insert(_make_transaction(description="DECKERS RETAIL", amount=-9540))
     repo.insert(_make_transaction(description="SOME OTHER SHOP", amount=-1200))
 
-    responses = iter(["Shopping", str(len(CATEGORIES) + 1)])
+    responses = iter(["Pottery", str(len(CATEGORIES) + 1)])
     with patch("builtins.input", lambda prompt="": next(responses)):
         categorize_interactively(repo)
 
     categories = {t.description: t.category for t in repo.fetch_all()}
-    assert categories["DECKERS RETAIL"] == "Shopping"
-    assert categories["SOME OTHER SHOP"] == "Shopping"
+    assert categories["DECKERS RETAIL"] == "Pottery"
+    assert categories["SOME OTHER SHOP"] == "Pottery"
 
 
 def test_categorize_interactively_typing_income_resolves_to_canonical_category():
@@ -276,8 +276,8 @@ def test_recategorize_no_matches(capsys):
 
 def test_recategorize_bulk_applies_to_all_matches_by_number():
     repo = TransactionRepository(":memory:")
-    txn1 = _make_transaction(description="STARBUCKS LIBRAR", amount=-450, category="Eat Out")
-    txn2 = _make_transaction(description="STARBUCKS DOWNTOWN", amount=-500, category="Eat Out")
+    txn1 = _make_transaction(description="STARBUCKS LIBRAR", amount=-450, category="Restaurants")
+    txn2 = _make_transaction(description="STARBUCKS DOWNTOWN", amount=-500, category="Restaurants")
     repo.insert(txn1)
     repo.insert(txn2)
 
@@ -290,7 +290,7 @@ def test_recategorize_bulk_applies_to_all_matches_by_number():
 
 def test_recategorize_updates_merchant_rule():
     repo = TransactionRepository(":memory:")
-    repo.insert(_make_transaction(description="STARBUCKS LIBRAR", amount=-450, category="Eat Out"))
+    repo.insert(_make_transaction(description="STARBUCKS LIBRAR", amount=-450, category="Restaurants"))
 
     with patch("builtins.input", lambda prompt="": "Groceries"):
         recategorize(repo, "starbucks")
@@ -300,12 +300,12 @@ def test_recategorize_updates_merchant_rule():
 
 def test_recategorize_blank_response_makes_no_changes():
     repo = TransactionRepository(":memory:")
-    repo.insert(_make_transaction(description="STARBUCKS LIBRAR", amount=-450, category="Eat Out"))
+    repo.insert(_make_transaction(description="STARBUCKS LIBRAR", amount=-450, category="Restaurants"))
 
     with patch("builtins.input", lambda prompt="": ""):
         recategorize(repo, "starbucks")
 
-    assert repo.fetch_all()[0].category == "Eat Out"
+    assert repo.fetch_all()[0].category == "Restaurants"
 
 
 # --- review_month ---
@@ -321,7 +321,7 @@ def test_review_month_no_transactions(capsys):
 
 def test_review_month_prints_total_and_transaction_list(capsys):
     repo = TransactionRepository(":memory:")
-    repo.insert(_make_transaction(transaction_date=date(2026, 1, 5), amount=-500, category="Uber"))
+    repo.insert(_make_transaction(transaction_date=date(2026, 1, 5), amount=-500, category="Rideshare & Taxis"))
     repo.insert(_make_transaction(transaction_date=date(2026, 1, 10), amount=-2000, category="Groceries"))
 
     with patch("builtins.input", lambda prompt="": ""):
@@ -329,74 +329,74 @@ def test_review_month_prints_total_and_transaction_list(capsys):
 
     out = capsys.readouterr().out
     assert "2026-01 total: -$25.00" in out
-    assert "Uber" in out
+    assert "Rideshare & Taxis" in out
     assert "Groceries" in out
 
 
 def test_review_month_total_excludes_income_and_separate_categories_but_still_lists_them(capsys):
     repo = TransactionRepository(":memory:")
     repo.insert(_make_transaction(transaction_date=date(2026, 1, 5), amount=-500, category="Groceries"))
-    repo.insert(_make_transaction(transaction_date=date(2026, 1, 10), amount=265000, category=INCOME_CATEGORY))
-    repo.insert(_make_transaction(transaction_date=date(2026, 1, 15), amount=-1190069, category="University Payments"))
+    repo.insert(_make_transaction(transaction_date=date(2026, 1, 10), amount=214000, category=INCOME_CATEGORY))
+    repo.insert(_make_transaction(transaction_date=date(2026, 1, 15), amount=-842315, category="University Payments"))
 
     with patch("builtins.input", lambda prompt="": ""):
         review_month(repo, "2026-01")
 
     out = capsys.readouterr().out
-    assert "2026-01 total: -$5.00  (University Payments: -$11900.69)" in out
+    assert "2026-01 total: -$5.00  (University Payments: -$8423.15)" in out
     assert INCOME_CATEGORY in out
     assert "University Payments" in out
 
 
 def test_review_month_changes_category_by_number():
     repo = TransactionRepository(":memory:")
-    repo.insert(_make_transaction(transaction_date=date(2026, 1, 5), description="UBER *TRIP", amount=-500, category="Uber"))
+    repo.insert(_make_transaction(transaction_date=date(2026, 1, 5), description="UBER *TRIP", amount=-500, category="Rideshare & Taxis"))
 
-    eat_out_number = str(CATEGORIES.index("Eat Out") + 1)
+    eat_out_number = str(CATEGORIES.index("Restaurants") + 1)
     responses = iter(["1", eat_out_number, ""])
     with patch("builtins.input", lambda prompt="": next(responses)):
         review_month(repo, "2026-01")
 
-    assert repo.fetch_all()[0].category == "Eat Out"
-    assert repo.get_merchant_rule("UBER *TRIP") == "Eat Out"
+    assert repo.fetch_all()[0].category == "Restaurants"
+    assert repo.get_merchant_rule("UBER *TRIP") == "Restaurants"
 
 
 def test_review_month_reprints_list_with_updated_category(capsys):
     repo = TransactionRepository(":memory:")
-    repo.insert(_make_transaction(transaction_date=date(2026, 1, 5), description="UBER *TRIP", amount=-500, category="Uber"))
+    repo.insert(_make_transaction(transaction_date=date(2026, 1, 5), description="UBER *TRIP", amount=-500, category="Rideshare & Taxis"))
 
-    eat_out_number = str(CATEGORIES.index("Eat Out") + 1)
+    eat_out_number = str(CATEGORIES.index("Restaurants") + 1)
     responses = iter(["1", eat_out_number, ""])
     with patch("builtins.input", lambda prompt="": next(responses)):
         review_month(repo, "2026-01")
 
     out = capsys.readouterr().out
     # The transaction list should be printed twice — once initially
-    # showing "Uber", once again after the change showing "Eat Out".
+    # showing "Rideshare & Taxis", once again after the change showing "Restaurants".
     assert out.count("Transactions for 2026-01:") == 2
-    assert "| Uber" in out
-    assert "| Eat Out" in out
+    assert "| Rideshare & Taxis" in out
+    assert "| Restaurants" in out
 
 
 def test_review_month_invalid_transaction_number_does_not_crash():
     repo = TransactionRepository(":memory:")
-    repo.insert(_make_transaction(transaction_date=date(2026, 1, 5), amount=-500, category="Uber"))
+    repo.insert(_make_transaction(transaction_date=date(2026, 1, 5), amount=-500, category="Rideshare & Taxis"))
 
     responses = iter(["99", ""])
     with patch("builtins.input", lambda prompt="": next(responses)):
         review_month(repo, "2026-01")
 
-    assert repo.fetch_all()[0].category == "Uber"
+    assert repo.fetch_all()[0].category == "Rideshare & Taxis"
 
 
 def test_review_month_blank_response_finishes_without_changes():
     repo = TransactionRepository(":memory:")
-    repo.insert(_make_transaction(transaction_date=date(2026, 1, 5), amount=-500, category="Uber"))
+    repo.insert(_make_transaction(transaction_date=date(2026, 1, 5), amount=-500, category="Rideshare & Taxis"))
 
     with patch("builtins.input", lambda prompt="": ""):
         review_month(repo, "2026-01")
 
-    assert repo.fetch_all()[0].category == "Uber"
+    assert repo.fetch_all()[0].category == "Rideshare & Taxis"
 
 
 # --- review_category ---
@@ -430,7 +430,7 @@ def test_review_category_moving_outlier_removes_it_from_list_and_updates_total()
         transaction_date=date(2025, 1, 1), description="EFT CKTRANSFER", amount=-300, category="Contoso Bank Expenses"
     ))
     repo.insert(_make_transaction(
-        transaction_date=date(2025, 1, 2), description="EFT UNIVFEESDEPOSIT", amount=-1190000, category="Contoso Bank Expenses"
+        transaction_date=date(2025, 1, 2), description="EFT UNIVFEESDEPOSIT", amount=-842300, category="Contoso Bank Expenses"
     ))
 
     misc_number = str(CATEGORIES.index("Miscellaneous") + 1)
@@ -463,10 +463,10 @@ def test_review_category_with_group_name_shows_combined_members(capsys):
     repo.insert(_make_transaction(transaction_date=date(2026, 1, 10), description="AMTRAK.COM", amount=-10000, category="Amtrak"))
 
     with patch("builtins.input", lambda prompt="": ""):
-        review_category(repo, "Train")
+        review_category(repo, "Transportation")
 
     out = capsys.readouterr().out
-    assert "Train total: -$103.00" in out
+    assert "Transportation total: -$103.00" in out
     assert "MTA*NYCT" in out
     assert "AMTRAK.COM" in out
 
@@ -481,7 +481,7 @@ def test_review_category_group_moving_within_group_stays_in_list(capsys):
 
     responses = iter(["1", "Amtrak", ""])
     with patch("builtins.input", lambda prompt="": next(responses)):
-        review_category(repo, "Train")
+        review_category(repo, "Transportation")
 
     out = capsys.readouterr().out
     assert "Updated to 'Amtrak'." in out
@@ -497,7 +497,7 @@ def test_review_category_group_moving_out_of_group_removes_from_list(capsys):
     # list, which the loop detects and breaks out of on its own.
     responses = iter(["1", "Groceries"])
     with patch("builtins.input", lambda prompt="": next(responses)):
-        review_category(repo, "Train")
+        review_category(repo, "Transportation")
 
     out = capsys.readouterr().out
     assert "Moved to 'Groceries' — removed from this list." in out
@@ -507,8 +507,8 @@ def test_review_category_group_moving_out_of_group_removes_from_list(capsys):
 
 
 def test_normalize_description_skips_eft_prefix_so_transfers_and_tuition_differ():
-    transfer = normalize_description("EFT AUTOMATED CLEARING JANE DOE CKTRANSFER 250922")
-    tuition = normalize_description("EFT AUTOMATED CLEARING UNIVFEESDEPOSIT PURCHASE 260306")
+    transfer = normalize_description("EFT AUTOMATED CLEARING JANE DOE CKTRANSFER 250101")
+    tuition = normalize_description("EFT AUTOMATED CLEARING UNIVFEESDEPOSIT PURCHASE 260201")
     assert transfer == "JANE DOE"
     assert tuition == "UNIVFEESDEPOSIT PURCHASE"
 
@@ -519,8 +519,8 @@ def test_normalize_description_skips_contoso_bank_card_prefixes():
 
 
 def test_normalize_description_same_merchant_across_banks_shares_a_key():
-    northwind = normalize_description("UBER *TRIP 706 MISSION ST 8005928996 C")
-    contoso = normalize_description("PURCHASE 0819 UBER *TRIP INTERNET")
+    northwind = normalize_description("UBER *TRIP 100 MAIN ST 8005550199 C")
+    contoso = normalize_description("PURCHASE 1019 UBER *TRIP INTERNET")
     assert northwind == contoso
 
 
@@ -537,7 +537,7 @@ def test_zelle_gets_a_suggestion_from_its_memo_but_never_a_rule():
     with patch("builtins.input", lambda prompt="": ""):  # accept all suggestions
         categorize_interactively(repo)
 
-    assert sorted(t.category for t in repo.fetch_all()) == ["Eat Out", "Uber"]
+    assert sorted(t.category for t in repo.fetch_all()) == ["Restaurants", "Rideshare & Taxis"]
     assert repo.get_all_merchant_rules() == {}
 
 
@@ -579,19 +579,19 @@ def test_one_answer_categorizes_every_transaction_from_a_merchant():
 
     def answer(prompt=""):
         prompts.append(prompt)
-        return "Shopping"
+        return "Pottery"
 
     with patch("builtins.input", answer):
         categorize_interactively(repo)
 
     assert len(prompts) == 1
-    assert [t.category for t in repo.fetch_all()] == ["Shopping"] * 3
+    assert [t.category for t in repo.fetch_all()] == ["Pottery"] * 3
 
 
 def test_enter_accepts_every_suggestion_in_one_go():
     repo = TransactionRepository(":memory:")
-    repo.set_merchant_rule("STARBUCKS LIBRAR", "Eat Out")
-    repo.insert(_make_transaction(description="CHECKCARD 0821 STARBUCKS COFFEE JAPAN TOKYO"))
+    repo.set_merchant_rule("STARBUCKS LIBRAR", "Restaurants")
+    repo.insert(_make_transaction(description="CHECKCARD 1021 STARBUCKS COFFEE LISBOA PT"))
     repo.insert(_make_transaction(description="CHECKCARD 1010 CVS/PHARMACY #123 ANYTOWN NY"))
     prompts = []
 
@@ -604,8 +604,8 @@ def test_enter_accepts_every_suggestion_in_one_go():
 
     assert len(prompts) == 1
     categories = {t.description.split()[2]: t.category for t in repo.fetch_all()}
-    assert categories == {"STARBUCKS": "Eat Out", "CVS/PHARMACY": "Medicines"}
-    assert repo.get_merchant_rule("STARBUCKS COFFEE") == "Eat Out"
+    assert categories == {"STARBUCKS": "Restaurants", "CVS/PHARMACY": "Pharmacy"}
+    assert repo.get_merchant_rule("STARBUCKS COFFEE") == "Restaurants"
 
 
 def test_numbers_pull_suggestions_out_to_decide_by_hand():
@@ -620,31 +620,31 @@ def test_numbers_pull_suggestions_out_to_decide_by_hand():
         categorize_interactively(repo)
 
     categories = {t.transaction_date.day: t.category for t in repo.fetch_all()}
-    assert categories == {1: "Medicines", 2: "Groceries"}
+    assert categories == {1: "Pharmacy", 2: "Groceries"}
 
 
 def test_unreadable_review_list_falls_back_to_asking_each():
     repo = TransactionRepository(":memory:")
     repo.insert(_make_transaction(description="PURCHASE 0205 CVS/PHARMACY #123"))
-    responses = iter(["banana", "Courses"])
+    responses = iter(["banana", "Courses & Books"])
 
     with patch("builtins.input", lambda prompt="": next(responses)):
         categorize_interactively(repo)
 
-    assert repo.fetch_all()[0].category == "Courses"
+    assert repo.fetch_all()[0].category == "Courses & Books"
 
 
 def test_each_splits_a_merchant_into_one_question_per_transaction():
     repo = TransactionRepository(":memory:")
     repo.insert(_make_transaction(description="ACME WIDGETS 42", transaction_date=date(2025, 1, 1)))
     repo.insert(_make_transaction(description="ACME WIDGETS 42", transaction_date=date(2025, 1, 2)))
-    responses = iter(["each", "Shopping", "Gifts"])
+    responses = iter(["each", "Pottery", "Gifts"])
 
     with patch("builtins.input", lambda prompt="": next(responses)):
         categorize_interactively(repo)
 
     categories = {t.transaction_date.day: t.category for t in repo.fetch_all()}
-    assert categories == {1: "Shopping", 2: "Gifts"}
+    assert categories == {1: "Pottery", 2: "Gifts"}
 
 
 def test_normalize_description_blanks_order_ids_so_one_rule_covers_every_order():
@@ -675,8 +675,8 @@ def test_auto_categorize_confirms_rules_and_income_and_suggests_the_rest():
     from expense_analyser.categorization import auto_categorize
 
     repo = TransactionRepository(":memory:")
-    repo.set_merchant_rule("UBER *TRIP", "Uber")
-    repo.insert(_make_transaction(description="UBER *TRIP 706 MISSION ST"))
+    repo.set_merchant_rule("UBER *TRIP", "Rideshare & Taxis")
+    repo.insert(_make_transaction(description="UBER *TRIP 100 MAIN ST"))
     repo.insert(_make_transaction(description="DEPOSIT Incoming Wire", amount=1000))
     repo.insert(_make_transaction(description="CHECKCARD 1010 CVS/PHARMACY #1"))
     repo.insert(_make_transaction(description="MYSTERY SHOP 9"))
@@ -685,11 +685,11 @@ def test_auto_categorize_confirms_rules_and_income_and_suggests_the_rest():
 
     assert (result.income, result.from_rules, result.suggested, result.needs_review) == (1, 1, 1, 2)
     by_desc = {t.description.split()[0]: (t.category, t.category_status) for t in repo.fetch_all()}
-    assert by_desc["UBER"] == ("Uber", "confirmed")
+    assert by_desc["UBER"] == ("Rideshare & Taxis", "confirmed")
     assert by_desc["DEPOSIT"] == (INCOME_CATEGORY, "confirmed")
-    assert by_desc["CHECKCARD"] == ("Medicines", "suggested")
+    assert by_desc["CHECKCARD"] == ("Pharmacy", "suggested")
     assert by_desc["MYSTERY"] == (None, None)
-    assert repo.get_all_merchant_rules() == {"UBER *TRIP": "Uber"}  # suggestions save no rules
+    assert repo.get_all_merchant_rules() == {"UBER *TRIP": "Rideshare & Taxis"}  # suggestions save no rules
 
 
 def test_cli_lists_import_time_suggestions_for_confirmation():
@@ -703,5 +703,5 @@ def test_cli_lists_import_time_suggestions_for_confirmation():
         categorize_interactively(repo)
 
     txn = repo.fetch_all()[0]
-    assert (txn.category, txn.category_status) == ("Medicines", "confirmed")
-    assert repo.get_merchant_rule("CVS/PHARMACY #") == "Medicines"
+    assert (txn.category, txn.category_status) == ("Pharmacy", "confirmed")
+    assert repo.get_merchant_rule("CVS/PHARMACY #") == "Pharmacy"

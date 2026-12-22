@@ -1,15 +1,15 @@
 # ADR 0001: Two-level category taxonomy with a "kind"
 
-- **Status:** Accepted
+- **Status:** Accepted; its category list is superseded by [ADR 0002](0002-default-taxonomy-and-migration.md), which implements the model
 - **Date:** 2026-11-03
 
 ## Context
 
-Categories were added by hand, one at a time, as new merchants appeared during interactive categorization. After about 600 transactions, this caused the following problems:
+Categories were added by hand, one at a time, as new merchants appeared during interactive categorization. After several hundred transactions, this caused the following problems:
 
 - **Categories were at different levels.** Some were types of spending (`Groceries`), some were merchants (`Uber`, the university's name, `Contoso Bank Expenses`), and some were modes of transport (`Subway`, `LIRR`). Every new merchant was tempted to become a new category.
 - **Some categories duplicated each other.** `Courses` / `Upskill` and `Shopping` / `Online purchases` meant the same thing. `NJT` was public transport but wasn't in the `Train` group.
-- **`Miscellaneous` was the 4th-largest category** (29 transactions, about $1,950), so it was hiding real information.
+- **`Miscellaneous` was one of the largest categories**, so it was hiding real information.
 - **Transfers were counted as spending.** `Contoso Bank Expenses` is money moved to the user's own Contoso Bank account. That isn't spending, and once both accounts are ingested it would be counted on both sides.
 - **Special cases were hardcoded in three places.** `INCOME_CATEGORY`, `SEPARATE_CATEGORIES` and `CATEGORY_GROUPS` were three separate rules for one question: *what kind of money movement is this?*
 
@@ -76,9 +76,9 @@ A one-off migration script rewrites both `transactions.category` and `merchant_r
 | Salon | Salon |
 | Upskill, Courses | Courses |
 | Online purchases | Online |
-| Shopping | In-store (check these 4 transactions by hand) |
+| Shopping | In-store (check these transactions by hand) |
 | Gifts | Gifts |
-| Miscellaneous | Miscellaneous (then review all 29 of them) |
+| Miscellaneous | Miscellaneous (then review each of them) |
 | (university name) | University Payments |
 | Income | Income |
 | Contoso Bank Expenses | Account Transfer, but only once Contoso Bank statements are ingested for every month (see below) |

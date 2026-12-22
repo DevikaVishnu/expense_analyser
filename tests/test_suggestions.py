@@ -1,6 +1,6 @@
 from expense_analyser.suggestions import HIGH, MEDIUM, brand_of, suggest, zelle_memo
 
-KNOWN = {"Eat Out", "Groceries", "Uber", "Online purchases", "Subscriptions", "Medicines", "Miscellaneous"}
+KNOWN = {"Restaurants", "Groceries", "Rideshare & Taxis", "General Merchandise", "Subscriptions", "Pharmacy", "Miscellaneous"}
 
 
 def test_brand_of_strips_processors_order_numbers_and_locations():
@@ -20,11 +20,11 @@ def test_brand_of_ignores_too_short_or_generic_brands():
 
 
 def test_unanimous_history_gives_high_confidence():
-    rules = {"STARBUCKS LIBRAR": "Eat Out", "STARBUCKS ANYTOWN": "Eat Out"}
+    rules = {"STARBUCKS LIBRAR": "Restaurants", "STARBUCKS ANYTOWN": "Restaurants"}
 
-    result = suggest("STARBUCKS COFFEE JAPAN TOKYO", "STARBUCKS COFFEE", rules, KNOWN)
+    result = suggest("STARBUCKS COFFEE LISBOA PT", "STARBUCKS COFFEE", rules, KNOWN)
 
-    assert result.category == "Eat Out"
+    assert result.category == "Restaurants"
     assert result.confidence == HIGH
 
 
@@ -38,17 +38,17 @@ def test_mostly_consistent_history_gives_medium_confidence():
 
 
 def test_mixed_history_falls_back_to_keyword_table():
-    rules = {"UBER *TRIP": "Uber", "UBER *EATS": "Eat Out"}
+    rules = {"UBER *TRIP": "Rideshare & Taxis", "UBER *EATS": "Restaurants"}
 
     result = suggest("UBER * PENDI San FranciscoCA", "UBER *", rules, KNOWN)
 
-    assert result.category == "Uber"
+    assert result.category == "Rideshare & Taxis"
     assert result.reason == "known merchant name"
 
 
 def test_keyword_table_checks_uber_eats_before_uber():
-    assert suggest("UBER *EATS PENDING", "UBER *EATS", {}, KNOWN).category == "Eat Out"
-    assert suggest("UBER *TRIP HELP.UBER.COM", "UBER *TRIP", {}, KNOWN).category == "Uber"
+    assert suggest("UBER *EATS PENDING", "UBER *EATS", {}, KNOWN).category == "Restaurants"
+    assert suggest("UBER *TRIP HELP.UBER.COM", "UBER *TRIP", {}, KNOWN).category == "Rideshare & Taxis"
 
 
 def test_never_suggests_a_category_the_user_does_not_have():
@@ -56,13 +56,13 @@ def test_never_suggests_a_category_the_user_does_not_have():
 
 
 def test_unknown_merchant_gets_no_suggestion():
-    assert suggest("PRINCE HOTELS MINATOKU", "PRINCE HOTELS", {}, KNOWN) is None
+    assert suggest("MARINA HOTELS LISBOA", "MARINA HOTELS", {}, KNOWN) is None
 
 
 def test_zelle_suggestion_comes_from_the_memo():
     result = suggest('Zelle payment to Sam for "Uber shortbread"; Conf# x', None, {}, KNOWN)
 
-    assert result.category == "Uber"
+    assert result.category == "Rideshare & Taxis"
     assert result.reason == 'Zelle memo "Uber shortbread"'
 
 
@@ -76,7 +76,7 @@ def test_zelle_memo_extraction():
 
 
 def test_travel_and_bank_fee_keywords():
-    known = KNOWN | {"Travel", "Bank Fees"}
-    assert suggest("CHECKCARD 0817 PRINCE HOTELS MINATOKU", "PRINCE HOTELS", {}, known).category == "Travel"
-    assert suggest("CHECKCARD 0821 HANEDAKUUKOU TOKYO", "HANEDAKUUKOU TOKYO", {}, known).category == "Travel"
+    known = KNOWN | {"Lodging", "Other Travel", "Bank Fees"}
+    assert suggest("CHECKCARD 1017 MARINA HOTELS LISBOA", "MARINA HOTELS", {}, known).category == "Lodging"
+    assert suggest("CHECKCARD 1021 AIRPORT DUTY FREE LISBOA", "AIRPORT DUTY", {}, known).category == "Other Travel"
     assert suggest("Monthly Maintenance Fee", "MONTHLY MAINTENANCE", {}, known).category == "Bank Fees"

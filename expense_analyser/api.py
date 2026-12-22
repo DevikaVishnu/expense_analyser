@@ -5,6 +5,7 @@ Point at a non-default database with the EXPENSE_DB_PATH env var.
 """
 
 import os
+import tomllib
 from datetime import date
 from pathlib import Path
 from uuid import UUID
@@ -15,21 +16,19 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from contextlib import asynccontextmanager
 
+from expense_analyser import taxonomy
 from expense_analyser.categorization import (
-    CATEGORY_GROUPS,
-    NOT_SPENDING_CATEGORIES,
-    SEPARATE_CATEGORIES,
     _known_categories,
     auto_categorize,
     confirm_category,
     review_groups,
     save_merchant_rule,
 )
-from expense_analyser.ingest import ingest_all
+from expense_analyser.ingest import ALIASES_FILE, describe_failures, ingest_statements
 from expense_analyser.parsers.base import StatementParser
 from expense_analyser.parsers.registry import PARSER_REGISTRY
 from expense_analyser.models import Transaction
-from expense_analyser.reporting import _apply_category_groups, _monthly_breakdown
+from expense_analyser.reporting import _apply_category_groups, _monthly_breakdown, _monthly_outflows
 from expense_analyser.storage import TransactionRepository
 from expense_analyser.trips import propose_trip_transactions
 
@@ -53,6 +52,8 @@ class MonthSummary(BaseModel):
     month: str
     expenditure: int
     separate_totals: dict[str, int]
+    # Card payments and cash withdrawals: money out, purchases not itemized.
+    outflow_totals: dict[str, int] = {}
 
 
 class CategoryTotal(BaseModel):
@@ -98,12 +99,18 @@ class ConfirmResult(BaseModel):
     confirmed: int
 
 
+class SkippedOut(BaseModel):
+    path: str
+    reason: str
+
+
 class ImportResult(BaseModel):
     added: int
     income: int
     from_rules: int
     suggested: int
     needs_review: int
+    skipped: list[SkippedOut] = []
 
 
 class Trip(BaseModel):
@@ -145,33 +152,47 @@ def get_parser_registry() -> dict[str, type[StatementParser]]:
 @app.get("/api/months", response_model=list[MonthSummary])
 def list_months(repo: TransactionRepository = Depends(get_repo)) -> list[MonthSummary]:
     expenditure, separate = _monthly_breakdown(repo)
+    outflows = _monthly_outflows(repo)
     return [
-        MonthSummary(month=month, expenditure=total, separate_totals=separate.get(month, {}))
+        MonthSummary(
+            month=month,
+            expenditure=total,
+            separate_totals=separate.get(month, {}),
+            outflow_totals=outflows.get(month, {}),
+        )
         for month, total in sorted(expenditure.items())
     ]
 
 
+@app.get("/api/taxonomy")
+def get_taxonomy() -> dict:
+    """Groups, categories, kinds and legacy names: the dashboard reads
+    these instead of keeping its own copy."""
+    return taxonomy.as_dict()
+
+
 @app.get("/api/categories", response_model=list[str])
 def list_known_categories(repo: TransactionRepository = Depends(get_repo)) -> list[str]:
-    # _known_categories never includes group labels like "Train" in
-    # practice (nothing is ever stored with that literal category —
-    # see CATEGORY_GROUPS), but filter defensively anyway since a group
-    # name is never a valid reassignment target.
-    return [c for c in _known_categories(repo) if c not in CATEGORY_GROUPS]
+    # A group name that isn't also a category ("Dining") is never a
+    # valid reassignment target.
+    return [c for c in _known_categories(repo) if not taxonomy.is_group_only(c)]
 
 
 @app.get("/api/months/{month}/categories", response_model=list[CategoryTotal])
 def list_month_categories(
     month: str, repo: TransactionRepository = Depends(get_repo)
 ) -> list[CategoryTotal]:
-    # Chart-only: excludes Income (not spend) and SEPARATE_CATEGORIES
-    # (University Payments etc — real spend, but skews the chart). Still shown
-    # everywhere else (hero figure, CLI reports, review_category).
-    excluded = {*NOT_SPENDING_CATEGORIES, *SEPARATE_CATEGORIES}
+    # Regular spending only, one row per group: income and transfers
+    # aren't spending, and kept-separate items (tuition, taxes) and cash
+    # outflows (card payments, cash) are listed on their own lines.
+    regular = [
+        (category, total)
+        for category, total in repo.spend_by_category_for_month(month)
+        if taxonomy.kind_of(category) == taxonomy.SPENDING
+    ]
     return [
         CategoryTotal(category=category or "Uncategorized", total=total)
-        for category, total in _apply_category_groups(repo.spend_by_category_for_month(month))
-        if category not in excluded
+        for category, total in _apply_category_groups(regular)
     ]
 
 
@@ -180,14 +201,16 @@ def list_group_members(
     month: str, group: str, repo: TransactionRepository = Depends(get_repo)
 ) -> list[CategoryTotal]:
     # Empty list, not 404, when it's not a real group — frontend treats
-    # "nothing back" as "no sub-breakdown for this bar".
-    members = set(CATEGORY_GROUPS.get(group, []))
-    if not members:
+    # "nothing back" as "no sub-breakdown for this bar". Members are the
+    # stored categories in the group, legacy names included.
+    if group not in taxonomy.GROUPS:
         return []
     return [
-        CategoryTotal(category=category or "Uncategorized", total=total)
+        CategoryTotal(category=category, total=total)
         for category, total in repo.spend_by_category_for_month(month)
-        if category in members
+        if category is not None
+        and taxonomy.group_of(category) == group
+        and taxonomy.kind_of(category) == taxonomy.SPENDING
     ]
 
 
@@ -261,9 +284,25 @@ def import_statements(
     """Ingest any new statement PDFs, then categorize what it can."""
     if not expense_reports_dir.is_dir():
         raise HTTPException(status_code=400, detail=f"Statements folder not found: {expense_reports_dir}")
-    added = ingest_all(expense_reports_dir, repo, registry=registry)
+    try:
+        ingested = ingest_statements(expense_reports_dir, repo, registry=registry)
+    except tomllib.TOMLDecodeError as e:
+        raise HTTPException(status_code=400, detail=f"{ALIASES_FILE} isn't valid TOML: {e}. Nothing was imported.")
+    # Categorize whatever was stored, even if some statements failed.
     result = auto_categorize(repo)
-    return ImportResult(added=added, **vars(result))
+    if ingested.failed:
+        # An error status, not 200, so the dashboard reports it rather
+        # than showing a plain success. The readable statements are
+        # already stored, so the message says so.
+        raise HTTPException(
+            status_code=422,
+            detail=f"Imported {ingested.added} new transaction(s), but {describe_failures(ingested.failed)}",
+        )
+    return ImportResult(
+        added=ingested.added,
+        skipped=[SkippedOut(path=s.path, reason=s.reason) for s in ingested.skipped],
+        **vars(result),
+    )
 
 
 @app.get("/api/trips", response_model=list[Trip])

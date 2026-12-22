@@ -1,6 +1,2 @@
-pdfplumber
-pydantic
-pytest
-fastapi
-uvicorn[standard]
-httpx
+# Same dependencies and bounds as pyproject.toml, plus the test tools.
+-e .[dev]

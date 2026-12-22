@@ -23,17 +23,19 @@ class NorthwindFederalStatementParser(StatementParser):
     STATEMENT_PERIOD = re.compile(r"THRU\s+\d{2}-\d{2}-(?P<year>\d{2})")
 
     def parse(self, pdf_path: Path) -> list[Transaction]:
+        transactions, warnings = self.parse_with_warnings(pdf_path)
+        for warning in warnings:
+            print(f"Warning: {pdf_path.name}: {warning}")
+        return transactions
+
+    def parse_with_warnings(self, pdf_path: Path) -> tuple[list[Transaction], list[str]]:
         lines: list[str] = []
         with pdfplumber.open(pdf_path) as pdf:
             for page in pdf.pages:
                 text = page.extract_text() or ""
                 lines.extend(text.split("\n"))
 
-        transactions, unparsed = self._parse_lines(lines, pdf_path.name)
-        for warning in unparsed:
-            print(f"Warning: could not parse in {pdf_path.name}: {warning}")
-
-        return transactions
+        return self._parse_lines(lines, pdf_path.name)
 
     def _parse_lines(self, lines: list[str], source_file: str) -> tuple[list[Transaction], list[str]]:
         full_text = "\n".join(lines)

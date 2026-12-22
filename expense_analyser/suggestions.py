@@ -6,10 +6,10 @@ for the user to accept or change. Nothing here writes to the database.
 Three sources, tried in order:
 
 1. **Your own history.** Rules for other merchants of the same brand
-   ("STARBUCKS LIBRAR" -> Eat Out suggests Eat Out for "STARBUCKS COFFEE").
+   ("STARBUCKS LIBRAR" -> Coffee Shops suggests Coffee Shops for "STARBUCKS COFFEE").
    Strongest signal, because it reflects how *you* categorize.
 2. **A keyword table** of well-known merchants ("INSTACART" -> Groceries).
-3. **The memo of a Zelle payment** ('for "Cabs"' -> Uber), since a
+3. **The memo of a Zelle payment** ('for "Cabs"' -> Rideshare & Taxis), since a
    person-to-person payment has no merchant to go on.
 
 Only categories the user already has are ever suggested, so a
@@ -19,6 +19,8 @@ suggestion never quietly invents a new category.
 import re
 from collections import Counter
 from dataclasses import dataclass
+
+from expense_analyser.taxonomy import canonical
 
 HIGH = "high"
 MEDIUM = "medium"
@@ -37,42 +39,66 @@ PROCESSOR_PREFIX = re.compile(r"^(TST|SQ|SP|IC|DD|PAYPAL)\s?\*?\s*")
 
 # (pattern, category). First match wins, so specific patterns come
 # before general ones (Uber Eats before Uber).
+# Well-known merchants -> category. First match wins, so more specific
+# patterns come first (Uber Eats before Uber, ATM fees before ATM
+# withdrawals). Patterns are deliberately narrow: a brand name that's
+# also an everyday word, or a merchant that sells several kinds of
+# thing, is left out rather than risk a wrong suggestion.
 KEYWORD_RULES: list[tuple[str, str]] = [
-    (r"UBER ?\*? ?EATS|DOORDASH|GRUBHUB|SEAMLESS", "Eat Out"),
-    (r"STARBUCKS|DUNKIN|CHIPOTLE|SWEETGREEN|RESTAURANT|\bCAFE\b|COFFEE|PIZZ|BAKERY|BAKEHOUSE|\bTST\*", "Eat Out"),
-    (r"\bUBER\b|\bUBR\*|\bLYFT\b", "Uber"),
+    (r"UBER ?\*? ?EATS|DOORDASH|GRUBHUB|SEAMLESS", "Restaurants"),
+    (r"STARBUCKS|DUNKIN|COFFEE|BAKERY|BAKEHOUSE", "Coffee Shops"),
+    (r"CHIPOTLE|SWEETGREEN|RESTAURANT|\bCAFE\b|PIZZ|\bTST\*", "Restaurants"),
+    (r"\bUBER\b|\bUBR\*|\bLYFT\b", "Rideshare & Taxis"),
     (r"INSTACART|\bALDI\b|TRADER JOE|WHOLEFDS|WHOLE FOODS|\bWEEE\b|H MART|COSTCO", "Groceries"),
-    (r"AMAZON MKTPL|AMZN MKTP|\bEBAY\b|\bETSY\b|\bTEMU\b", "Online purchases"),
-    (r"\bCVS\b|DUANE READE|WALGREENS|RITE AID|PHARMACY", "Medicines"),
+    (r"AMAZON MKTPL|AMZN MKTP|\bEBAY\b|\bETSY\b|\bTEMU\b|\bTARGET\b|WALMART|WAL-MART", "General Merchandise"),
+    (r"\bCVS\b|DUANE READE|WALGREENS|RITE AID|PHARMACY", "Pharmacy"),
     (
         r"CLAUDE\.AI|ANTHROPIC|OPENAI|CHATGPT|NETFLIX|SPOTIFY|HULU|APPLE\.COM/BILL|LINKEDIN|"
         r"\bWSJ\b|NYTIMES|PRAGMATICENGINEER|SUBSTACK|PATREON|\bRECURRING\b",
         "Subscriptions",
     ),
-    (r"MTA\*LIRR|\bLIRR\b", "LIRR"),
-    (r"MTA\*NYCT|\bOMNY\b|PATH TAPP", "Subway"),
-    (r"\bNJT\b|NJ TRANSIT", "NJT"),
-    (r"AMTRAK", "Amtrak"),
-    (
-        r"HOTEL|\bINN\b|HOSTEL|AIRBNB|RYOKAN|AIRPORT|KUUKOU|AIRLINES?|AIRWAYS|EXPEDIA|BOOKING\.COM|"
-        r"VISA OR CONSULAR|\bTOURS?\b|FERRY|TURBOJET|TRAMWAY",
-        "Travel",
-    ),
+    (r"MTA\*LIRR|\bLIRR\b|MTA\*NYCT|\bOMNY\b|PATH TAPP|\bNJT\b|NJ TRANSIT|\bWMATA\b|\bSEPTA\b|\bMBTA\b", "Public Transit"),
+    (r"AMTRAK", "Public Transit"),
+    (r"AIRLINES?\b|AIRWAYS\b", "Flights"),
+    (r"HOTEL|\bINN\b|HOSTEL|AIRBNB|RYOKAN", "Lodging"),
+    (r"AIRPORT|KUUKOU|EXPEDIA|BOOKING\.COM|VISA OR CONSULAR|\bTOURS?\b|FERRY|TURBOJET|TRAMWAY", "Other Travel"),
     (r"MAINTENANCE FEE|OVERDRAFT|\bATM FEE\b|WIRE FEE", "Bank Fees"),
+    # New categories: conservative, unambiguous names only.
+    (r"\bATM WITHDRAWAL\b|\bATM W/D\b|\bCASH WITHDRAWAL\b", "Cash Withdrawal"),
+    (r"CREDIT CARD PAYMENT|CREDIT CRD|\bCRD (AUTOPAY|EPAY|PMT)\b|\bCARD PMT\b", "Credit Card Payments"),
+    (r"IRS USATAXPYMT|\bTAX PAYMENT\b|DEPT OF REVENUE|DEPARTMENT OF REVENUE", "Taxes"),
+    (r"\bTUITION\b", "Tuition & Fees"),
+    (r"NAVIENT|NELNET|MOHELA|SALLIE MAE|STUDENT LOAN|\bLOAN PAYMENT\b|\bLOAN PMT\b", "Loan Payments"),
+    (r"\bMORTGAGE\b", "Rent & Mortgage"),
+    (r"\bEXXON|\bCHEVRON\b|\bSUNOCO\b|\bCITGO\b|\bVALERO\b|SHELL OIL|SHELL SERVICE|CHARGEPOINT|ELECTRIFY AMERICA|TESLA SUPERCHARGER", "Gas & EV Charging"),
+    (r"E-?ZPASS|E-Z PASS|SUNPASS|FASTRAK|PARKMOBILE|SPOTHERO|PARKWHIZ", "Parking & Tolls"),
+    (r"\bCON ?ED\b|CONEDISON|NATIONAL GRID|DUKE ENERGY|\bPG&E\b|\bPSE&G\b|XCEL ENERGY", "Utilities"),
+    (r"VERIZON|T-MOBILE|TMOBILE|\bAT&T\b|\bATT\*|COMCAST|XFINITY|MINT MOBILE|GOOGLE \*?FI\b", "Internet & Phone"),
+    (r"\bGEICO\b|STATE FARM|ALLSTATE|PROGRESSIVE INS|LIBERTY MUTUAL|LEMONADE INS", "Insurance"),
+    (r"DENTAL|DENTIST|ORTHODONT|URGENT CARE|LABCORP|QUEST DIAGNOSTICS", "Medical & Dental"),
+    (r"PLANET FITNESS|EQUINOX|CLASSPASS|ORANGETHEORY|CRUNCH FITNESS|BLINK FITNESS|PELOTON", "Fitness"),
+    (r"SEPHORA|\bULTA\b|GREAT CLIPS|SUPERCUTS|BARBER", "Hair & Beauty"),
+    (r"\bLAUNDR(Y|OMAT)\b|DRY CLEAN", "Laundry & Dry Cleaning"),
+    (r"TICKETMASTER|FANDANGO|AMC THEATRES|\bAMC \d|STEAMPOWERED|STEAM GAMES", "Entertainment"),
+    (r"UNIQLO|\bZARA\b|OLD NAVY|\bH&M\b", "Clothing & Accessories"),
+    (r"BEST BUY|APPLE STORE|B&H PHOTO", "Electronics"),
+    (r"\bIKEA\b|WAYFAIR|CRATE (&|AND) BARREL|HOMEGOODS|WILLIAMS-SONOMA|CONTAINER STORE", "Home Goods"),
+    (r"HOME DEPOT|LOWE'?S\b|ACE HARDWARE", "Home Maintenance"),
+    (r"PETCO|PETSMART|CHEWY\.COM|BANFIELD", "Pets"),
 ]
 
-# Words people write in a Zelle memo. Checked before KEYWORD_RULES.
 ZELLE_MEMO_RULES: list[tuple[str, str]] = [
-    (r"\bCABS?\b|\bUBER\b|\bLYFT\b|\bRIDES?\b", "Uber"),
+    (r"\bCABS?\b|\bUBER\b|\bLYFT\b|\bRIDES?\b", "Rideshare & Taxis"),
     (r"GROCER|\bWEEE?\b|\bALDI\b|TRADER|INSTACART|COSTCO|WHOLE ?FOODS", "Groceries"),
+    (r"COFFEE|\bTEA\b|BOBA", "Coffee Shops"),
     (
-        r"DINNER|LUNCH|BREAKFAST|BRUNCH|\bFOOD\b|TACO|PIZZA|CHIPOTLE|CHILLI|\bCAKE\b|"
-        r"\bTEA\b|COFFEE|BOBA|DRINKS",
-        "Eat Out",
+        r"DINNER|LUNCH|BREAKFAST|BRUNCH|\bFOOD\b|TACO|PIZZA|CHIPOTLE|CHILLI|\bCAKE\b|DRINKS",
+        "Restaurants",
     ),
-    (r"AMAZON", "Online purchases"),
-    (r"\bCVS\b|PHARMAC|MEDICINE", "Medicines"),
+    (r"AMAZON", "General Merchandise"),
+    (r"\bCVS\b|PHARMAC|MEDICINE", "Pharmacy"),
     (r"BIRTHDAY|\bGIFTS?\b", "Gifts"),
+    (r"\bRENT\b", "Rent & Mortgage"),
 ]
 
 ZELLE_MEMO = re.compile(r'\bfor "(?P<memo>[^"]+)"', re.IGNORECASE)
@@ -142,10 +168,12 @@ def _suggest_from_history(
     if brand is None:
         return None
 
+    # Rules saved under a legacy name (Eat Out) vote for its current
+    # name (Restaurants), so suggestions always use the taxonomy.
     votes = Counter(
-        category
+        canonical(category)
         for key, category in rules.items()
-        if brand_of(key) == brand and category in known_categories
+        if brand_of(key) == brand and canonical(category) in known_categories
     )
     if not votes:
         return None

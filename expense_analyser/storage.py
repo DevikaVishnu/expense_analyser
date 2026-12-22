@@ -3,6 +3,7 @@ from datetime import date, datetime
 from uuid import UUID
 
 from expense_analyser.models import Transaction
+from expense_analyser.taxonomy import TAXONOMY_VERSION
 
 SUGGESTED = "suggested"
 CONFIRMED = "confirmed"
@@ -17,7 +18,12 @@ class TransactionRepository:
         # lifespan) only ever gets used from FastAPI's request-handling
         # thread(s), never concurrently with the thread that created it.
         self.connection = sqlite3.connect(db_path, check_same_thread=False)
+        is_new = self.connection.execute("SELECT 1 FROM sqlite_master WHERE name = 'transactions'").fetchone() is None
         self._create_tables()
+        if is_new:
+            # A new database starts on the current category taxonomy, so
+            # it never needs `migrate-categories`.
+            self.connection.execute(f"PRAGMA user_version = {TAXONOMY_VERSION}")
 
     def _create_tables(self) -> None:
         self.connection.execute(
@@ -77,6 +83,19 @@ class TransactionRepository:
         )
 
     def insert(self, txn: Transaction) -> bool:
+        inserted = self._insert_row(txn)
+        self.connection.commit()
+        return inserted
+
+    def insert_many(self, transactions: list[Transaction]) -> int:
+        """Insert one statement's transactions all-or-nothing: if any row
+        fails, none of them are kept, so a statement is never half
+        imported. Returns how many were new (duplicates are skipped, as
+        with insert)."""
+        with self.connection:  # commits on success, rolls back on any exception
+            return sum(self._insert_row(txn) for txn in transactions)
+
+    def _insert_row(self, txn: Transaction) -> bool:
         cursor = self.connection.execute(
             """
             INSERT OR IGNORE INTO transactions (
@@ -100,7 +119,6 @@ class TransactionRepository:
                 txn.ingested_at.isoformat(),
             ),
         )
-        self.connection.commit()
         return cursor.rowcount > 0
 
     def fetch_all(self) -> list[Transaction]:

@@ -6,8 +6,11 @@ choice as a rule, so the same merchant isn't asked about twice.
 
 import argparse
 import re
+import sys
+from pathlib import Path
 from dataclasses import dataclass
 
+from expense_analyser import taxonomy
 from expense_analyser.formatting import format_amount
 from expense_analyser.models import Transaction
 from expense_analyser.storage import SUGGESTED, TransactionRepository
@@ -15,9 +18,11 @@ from expense_analyser.suggestions import HIGH, MEDIUM, Suggestion, suggest
 
 DEFAULT_DB_PATH = "expenses.db"
 
-# Auto-assigned to credits, never prompted for — doesn't belong in the
-# interactive CATEGORIES list.
-INCOME_CATEGORY = "Income"
+# Category names, groups and kinds live in taxonomy.py; these names are
+# kept so existing callers keep working.
+INCOME_CATEGORY = taxonomy.INCOME_CATEGORY
+TRANSFER_CATEGORY = taxonomy.TRANSFER_CATEGORY
+INVESTIGATE_CATEGORY = taxonomy.INVESTIGATE_CATEGORY
 
 # Credits matching one of these get auto-labeled Income. Anything else
 # falls through to the normal prompt — that's how refunds (no marker,
@@ -25,61 +30,37 @@ INCOME_CATEGORY = "Income"
 # category instead of counted as income.
 INCOME_MARKERS = ["DEPOSIT", "CHECK DEP"]
 
-# Money moved between the user's own accounts. Not income on the
-# receiving side and not spending on the sending side; the spending
-# happens later, from the receiving account.
-TRANSFER_CATEGORY = "Account Transfer"
-
-# Parking spot for "I don't know what this is yet". Counted as spending,
-# so totals aren't understated while it waits, and never saved as a
-# merchant rule, so one odd transaction doesn't send every future one
-# from the same merchant here too.
-INVESTIGATE_CATEGORY = "To Investigate"
-
 # Left out of every spending total (reports, dashboard, review_month).
-NOT_SPENDING_CATEGORIES = {INCOME_CATEGORY, TRANSFER_CATEGORY}
+NOT_SPENDING_CATEGORIES = set(taxonomy.names_of_kind(taxonomy.INCOME, taxonomy.TRANSFER))
 
-CATEGORIES = [
-    "Eat Out",
-    "Groceries",
-    "Uber",
-    "Online purchases",
-    "Medicines",
-    "Miscellaneous",
-    "Travel",
-    "Bank Fees",
-    TRANSFER_CATEGORY,
-    INVESTIGATE_CATEGORY,
-]
+# Real spending, but kept out of the monthly total and shown on its own
+# line (tuition, taxes). Includes legacy names, e.g. University Payments.
+SEPARATE_CATEGORIES = taxonomy.names_of_kind(taxonomy.SEPARATE)
 
-# Display-only rollup — transactions keep their real category (Subway,
-# Amtrak...), reports show the group total too. "Train" isn't in
-# CATEGORIES anymore since it's a group name now, not a pickable one.
+# The pick-list, in taxonomy order.
+CATEGORIES = taxonomy.pickable_categories()
+
+# Group -> its taxonomy categories. Display rollup only: transactions
+# keep their real category.
 CATEGORY_GROUPS = {
-    "Train": ["Subway", "Amtrak", "LIRR"],
+    group: [c.name for c in taxonomy.TAXONOMY if c.group == group] for group in taxonomy.GROUPS
 }
 
 
 def _group_for_category(category: str) -> str:
-    """Group name if category belongs to one, else category unchanged."""
-    for group, members in CATEGORY_GROUPS.items():
-        if category in members:
-            return group
-    return category
-
-# Real spend, but excluded from the headline expenditure total — large
-# one-off payments (tuition) that'd swamp normal month-to-month
-# comparisons. Still shown as their own line elsewhere.
-SEPARATE_CATEGORIES = ["University Payments"]
+    """Group name if category belongs to one, else category unchanged
+    (categories the user created are their own line)."""
+    return taxonomy.group_of(category) or category
 
 
 def _known_categories(repo: TransactionRepository) -> list[str]:
-    """CATEGORIES plus any free-text category actually in use, minus
-    Income. Case-insensitive merge so "shopping" doesn't duplicate
-    "Shopping"."""
+    """The taxonomy's categories plus any the user created, minus Income.
+    Legacy names (Eat Out...) are left out so new decisions use the
+    current names; existing transactions keep theirs. Case-insensitive
+    merge so "shopping" doesn't duplicate "Shopping"."""
     known = list(CATEGORIES)
     for category in repo.get_all_categories():
-        if category == INCOME_CATEGORY:
+        if category == INCOME_CATEGORY or taxonomy.is_legacy(category) or taxonomy.is_group_only(category):
             continue
         if not any(existing.lower() == category.lower() for existing in known):
             known.append(category)
@@ -94,6 +75,9 @@ def _resolve_category(response: str, known_categories: list[str]) -> str:
     same bucket instead of forking a new category."""
     if response.lower() == INCOME_CATEGORY.lower():
         return INCOME_CATEGORY
+    for legacy, current in taxonomy.LEGACY_RENAMES.items():
+        if legacy.lower() == response.lower():
+            return current
     for existing in known_categories:
         if existing.lower() == response.lower():
             return existing
@@ -541,9 +525,9 @@ def _review_transactions(
         save_merchant_rule(repo, txn.description, new_category)
 
         if category_filter is not None:
-            # _group_for_category so moving Subway -> Amtrak still
-            # counts as "still Train" when reviewing the group.
-            still_belongs = _group_for_category(new_category).lower() == category_filter.lower()
+            # Reviewing a group, moving Subway -> Amtrak keeps it in
+            # Transportation; reviewing a category, only that category stays.
+            still_belongs = category_filter.lower() in (new_category.lower(), _group_for_category(new_category).lower())
         else:
             still_belongs = True
 
@@ -564,7 +548,8 @@ def _review_transactions(
 def review_month(repo: TransactionRepository, month: str) -> None:
     """Show the total expenditure and every individual transaction for
     month ("YYYY-MM"), same expenditure definition as the reports —
-    Income excluded, University Payments called out separately but still
+    Income excluded, kept-separate categories (tuition, taxes) and cash
+    outflows (card payments, cash) called out separately but still
     visible in the list.
     """
     _review_transactions(
@@ -572,20 +557,23 @@ def review_month(repo: TransactionRepository, month: str) -> None:
         repo.fetch_by_month(month),
         label=month,
         exclude_from_total=NOT_SPENDING_CATEGORIES,
-        separate_totals_for=set(SEPARATE_CATEGORIES),
+        separate_totals_for=set(taxonomy.names_of_kind(taxonomy.SEPARATE, taxonomy.OUTFLOW)),
     )
 
 
 def review_category(repo: TransactionRepository, category: str) -> None:
     """Everything currently in category + running total — for tracking
-    down why a category's report total looks wrong. Group names (e.g.
-    "Train") pull in every member category's transactions, since
-    nothing's ever literally stored as "Train".
+    down why a category's report total looks wrong. A group name (e.g.
+    "Transportation") pulls in the regular spending of every category in
+    it, legacy names included (Subway, Uber), as the reports do.
     """
-    if category in CATEGORY_GROUPS:
-        transactions = [
-            txn for member in CATEGORY_GROUPS[category] for txn in repo.fetch_by_category(member)
+    if category in taxonomy.GROUPS:
+        members = [
+            stored
+            for stored in repo.get_all_categories()
+            if taxonomy.group_of(stored) == category and taxonomy.kind_of(stored) == taxonomy.SPENDING
         ]
+        transactions = [txn for member in members for txn in repo.fetch_by_category(member)]
         transactions.sort(key=lambda txn: txn.transaction_date)
     else:
         transactions = repo.fetch_by_category(category)
@@ -630,6 +618,10 @@ def main() -> None:
     )
     args = arg_parser.parse_args()
 
+    # Opening a missing file would create an empty database and report
+    # nothing; only import creates one.
+    if not Path(args.db_path).is_file():
+        sys.exit(f"Error: no database at {args.db_path}. Import statements first: python3 -m expense_analyser.ingest")
     repo = TransactionRepository(args.db_path)
 
     if args.recategorize:

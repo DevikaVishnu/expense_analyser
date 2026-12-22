@@ -3,30 +3,40 @@ const FULL_MONTH_NAMES = [
   "July", "August", "September", "October", "November", "December",
 ];
 
-// Mirrors CATEGORY_GROUPS in categorization.py — used client-side to
-// know which real categories roll up under a group label (e.g. "Train"
-// is never itself a stored category, so filtering transactions by it
-// means filtering by its members instead).
-const CATEGORY_GROUPS = {
-  Train: ["Subway", "Amtrak", "LIRR"],
-};
+// The category taxonomy (groups, kinds, legacy names), loaded once from
+// GET /api/taxonomy so the dashboard never keeps its own copy.
+let taxonomy = { groups: [], group_of: {}, kind_of: {} };
+let groupNames = new Set();
 
-// CATEGORY_GROUPS members aren't returned by GET /api/categories (never
-// a real stored category — see CATEGORY_GROUPS above), but they're
-// still valid reassignment targets, so they're added in explicitly.
-const GROUP_MEMBER_CATEGORIES = Object.values(CATEGORY_GROUPS).flat();
+function groupOf(category) {
+  return (category && taxonomy.group_of[category]) || null;
+}
 
-// Okabe-Ito colorblind-safe qualitative palette. Color is decorative
-// here, never load-bearing — the icon shape and the category name text
-// both independently identify the category.
+// Uncategorized and user-created categories count as regular spending.
+function kindOf(category) {
+  return (category && taxonomy.kind_of[category]) || "spending";
+}
+
+// One icon per taxonomy group. Okabe-Ito colorblind-safe palette (black
+// swapped for slate, which stays visible in dark mode); with
+// 15 groups colors repeat, so color is decorative, never load-bearing —
+// the icon shape and the name text both identify the group.
 const ICONS = {
-  "Eat Out": { color: "#E69F00", shape: '<rect x="5" y="4" width="10" height="9" rx="2"/><path d="M15 7h2a2 2 0 1 1 0 4h-2"/><line x1="5" y1="16" x2="15" y2="16"/>' },
   "Groceries": { color: "#56B4E9", shape: '<rect x="4" y="9" width="16" height="9" rx="1"/><line x1="4" y1="9" x2="8" y2="3"/><line x1="20" y1="9" x2="16" y2="3"/><line x1="4" y1="13" x2="20" y2="13"/>' },
-  "Uber": { color: "#009E73", shape: '<rect x="3" y="10" width="18" height="6" rx="2"/><circle cx="7.5" cy="18" r="1.6"/><circle cx="16.5" cy="18" r="1.6"/>' },
-  "Online purchases": { color: "#F0E442", shape: '<rect x="6" y="8" width="12" height="12" rx="1"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/>' },
-  "Medicines": { color: "#0072B2", shape: '<circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/>' },
-  "Miscellaneous": { color: "#D55E00", shape: '<circle cx="6" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18" cy="12" r="1.4"/>' },
-  "Train": { color: "#CC79A7", shape: '<rect x="5" y="4" width="14" height="12" rx="3"/><line x1="5" y1="11" x2="19" y2="11"/><circle cx="8.5" cy="19" r="1.4"/><circle cx="15.5" cy="19" r="1.4"/>' },
+  "Dining": { color: "#E69F00", shape: '<rect x="5" y="4" width="10" height="9" rx="2"/><path d="M15 7h2a2 2 0 1 1 0 4h-2"/><line x1="5" y1="16" x2="15" y2="16"/>' },
+  "Transportation": { color: "#009E73", shape: '<rect x="3" y="10" width="18" height="6" rx="2"/><circle cx="7.5" cy="18" r="1.6"/><circle cx="16.5" cy="18" r="1.6"/>' },
+  "Travel": { color: "#0072B2", shape: '<path d="M3 13l18-7-6 15-3-6z"/><line x1="12" y1="15" x2="21" y2="6"/>' },
+  "Shopping": { color: "#F0E442", shape: '<rect x="6" y="8" width="12" height="12" rx="1"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/>' },
+  "Housing": { color: "#CC79A7", shape: '<path d="M4 11l8-7 8 7"/><rect x="6" y="11" width="12" height="9"/><rect x="10" y="14" width="4" height="6"/>' },
+  "Bills & Utilities": { color: "#56B4E9", shape: '<rect x="6" y="3" width="12" height="18" rx="1"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="9" y1="12" x2="15" y2="12"/><line x1="9" y1="16" x2="13" y2="16"/>' },
+  "Health & Wellness": { color: "#0072B2", shape: '<circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/>' },
+  "Personal Care": { color: "#CC79A7", shape: '<circle cx="7" cy="17" r="2.5"/><circle cx="17" cy="17" r="2.5"/><line x1="8.8" y1="15.2" x2="18" y2="4"/><line x1="15.2" y1="15.2" x2="6" y2="4"/>' },
+  "Entertainment": { color: "#E69F00", shape: '<path d="M4 7h16v3a2 2 0 0 0 0 4v3H4v-3a2 2 0 0 0 0-4z"/><line x1="10" y1="7" x2="10" y2="17"/>' },
+  "Education": { color: "#009E73", shape: '<path d="M3 9l9-4 9 4-9 4z"/><path d="M7 11v5c3 2 7 2 10 0v-5"/>' },
+  "Gifts & Donations": { color: "#D55E00", shape: '<rect x="4" y="9" width="16" height="11" rx="1"/><line x1="12" y1="9" x2="12" y2="20"/><line x1="4" y1="13" x2="20" y2="13"/><path d="M12 9c-2-4-6-3-5 0M12 9c2-4 6-3 5 0"/>' },
+  "Family & Pets": { color: "#F0E442", shape: '<circle cx="12" cy="15" r="4"/><circle cx="6" cy="9" r="1.8"/><circle cx="10" cy="6" r="1.8"/><circle cx="14" cy="6" r="1.8"/><circle cx="18" cy="9" r="1.8"/>' },
+  "Fees & Finance": { color: "#7E7EC8", shape: '<rect x="3" y="6" width="18" height="12" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="6" y1="15" x2="10" y2="15"/>' },
+  "Other": { color: "#D55E00", shape: '<circle cx="6" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18" cy="12" r="1.4"/>' },
 };
 const FALLBACK_ICON = { color: "#8898aa", shape: '<rect x="5" y="4" width="14" height="16" rx="2"/><circle cx="9" cy="9" r="1.3"/>' };
 
@@ -39,7 +49,8 @@ function iconSvg(shape) {
 // statements or typed-in categories (description, category name) goes
 // through textContent instead, never string-interpolated into markup.
 function makeBadge(category, className) {
-  const icon = ICONS[category] || FALLBACK_ICON;
+  const isTrip = typeof category === "string" && category.startsWith("Trip: ");
+  const icon = ICONS[category] || ICONS[groupOf(category)] || (isTrip && ICONS.Travel) || FALLBACK_ICON;
   const badge = document.createElement("span");
   badge.className = className;
   badge.style.background = icon.color + "22";
@@ -247,17 +258,27 @@ function renderCategories() {
   renderSeparateSpending(body);
 }
 
-// University Payments and trips are real spending but left out of the regular total
+// Tuition, taxes and trips are real spending but left out of the regular total
 // and the chart above, so one big payment doesn't swamp everything else.
-// They're listed here so they're still easy to find.
+// They're listed here so they're still easy to find. Card payments and
+// cash withdrawals follow under their own heading: money that left the
+// account, but whose purchases checking statements don't itemize.
 function renderSeparateSpending(body) {
   const month = allMonths.find((m) => m.month === activeMonth);
-  const entries = Object.entries((month && month.separate_totals) || {});
+  renderOffTotalSection(body, "Not in your regular spending", Object.entries((month && month.separate_totals) || {}));
+  renderOffTotalSection(
+    body,
+    "Cash outflows · card payments and cash, purchases not itemized",
+    Object.entries((month && month.outflow_totals) || {}),
+  );
+}
+
+function renderOffTotalSection(body, title, entries) {
   if (entries.length === 0) return;
 
   const header = document.createElement("div");
   header.className = "sep-head";
-  header.textContent = "Not in your regular spending";
+  header.textContent = title;
   body.appendChild(header);
 
   const max = Math.max(...entries.map(([, total]) => Math.abs(total)));
@@ -282,27 +303,54 @@ function regularTransactions() {
   return monthTransactions.filter((t) => t.trip_id == null);
 }
 
+// A group row (Dining) lists its regular-spending categories, legacy
+// names included (Eat Out sits in Dining); a kept-separate or outflow
+// row (Tuition & Fees, Cash Withdrawal) lists that category alone.
 function transactionsForCategory(category) {
   const rows = regularTransactions();
-  const members = CATEGORY_GROUPS[category];
-  if (members) return rows.filter((t) => members.includes(t.category));
+  if (groupNames.has(category)) {
+    return rows.filter((t) => groupOf(t.category) === category && kindOf(t.category) === "spending");
+  }
   if (category === "Uncategorized") return rows.filter((t) => !t.category);
   return rows.filter((t) => t.category === category);
 }
 
-// Categories a transaction can be reassigned to: everything the server
-// knows about (fixed list + anything ever actually assigned) plus
-// CATEGORY_GROUPS members (valid targets, but never returned by
-// /api/categories — see GROUP_MEMBER_CATEGORIES above), minus the
-// current value.
+// Categories a transaction can be reassigned to: the taxonomy plus any
+// category the user created (GET /api/categories), minus the current value.
 function categoryOptions(current) {
-  const set = new Set([...allCategories, ...GROUP_MEMBER_CATEGORIES]);
+  const set = new Set(allCategories);
   set.delete(current);
   return [...set].sort();
 }
 
 function closeAllDropdowns() {
   document.querySelectorAll(".dd.vis").forEach((el) => el.classList.remove("vis"));
+}
+
+// Places a .dd (position: fixed) next to its anchor: below it, or above
+// when there's more room there, capped to the space available so long
+// lists scroll instead of running off screen.
+function openDropdown(dd, anchor) {
+  const GAP = 4;
+  const MARGIN = 8;
+  const rect = anchor.getBoundingClientRect();
+  dd.style.top = dd.style.bottom = dd.style.maxHeight = "";
+  dd.style.left = `${rect.left}px`;
+  dd.classList.add("vis");
+
+  const spaceBelow = window.innerHeight - rect.bottom - GAP - MARGIN;
+  const spaceAbove = rect.top - GAP - MARGIN;
+  const openUp = dd.scrollHeight > spaceBelow && spaceAbove > spaceBelow;
+  if (openUp) {
+    dd.style.bottom = `${window.innerHeight - rect.top + GAP}px`;
+    dd.style.maxHeight = `${spaceAbove}px`;
+  } else {
+    dd.style.top = `${rect.bottom + GAP}px`;
+    dd.style.maxHeight = `${spaceBelow}px`;
+  }
+
+  const overflowRight = dd.getBoundingClientRect().right - (window.innerWidth - MARGIN);
+  if (overflowRight > 0) dd.style.left = `${Math.max(MARGIN, rect.left - overflowRight)}px`;
 }
 
 function makeCategoryPill(txn) {
@@ -350,7 +398,7 @@ function makeCategoryPill(txn) {
     e.stopPropagation();
     const wasOpen = dd.classList.contains("vis");
     closeAllDropdowns();
-    if (!wasOpen) dd.classList.add("vis");
+    if (!wasOpen) openDropdown(dd, pill);
   });
 
   wrap.appendChild(pill);
@@ -471,10 +519,12 @@ async function selectCategory(category) {
   activeCategory = category;
   renderCategories();
 
+  // A group expands into its categories, when it has more than one this month.
   const subgroupCard = document.getElementById("subgroup-card");
-  const members = CATEGORY_GROUPS[category];
-  if (members) {
-    const memberTotals = await fetchJSON(`/api/months/${activeMonth}/categories/${encodeURIComponent(category)}`);
+  const memberTotals = groupNames.has(category)
+    ? await fetchJSON(`/api/months/${activeMonth}/categories/${encodeURIComponent(category)}`)
+    : [];
+  if (memberTotals.length > 1) {
     document.getElementById("subgroup-title").textContent = `${category} breakdown`;
     renderSubgroupBreakdown(memberTotals);
     subgroupCard.style.display = "block";
@@ -994,6 +1044,15 @@ async function importStatements() {
 }
 
 document.addEventListener("click", closeAllDropdowns);
+// A fixed dropdown would stay put while its pill moves, so close it instead.
+window.addEventListener("resize", closeAllDropdowns);
+document.addEventListener(
+  "scroll",
+  (e) => {
+    if (!(e.target instanceof Element && e.target.closest(".dd"))) closeAllDropdowns();
+  },
+  true,
+);
 
 async function selectMonth(month) {
   activeMonth = month;
@@ -1063,6 +1122,8 @@ async function init() {
   document.getElementById("trip-save-btn").addEventListener("click", saveTrip);
   document.getElementById("trip-delete-btn").addEventListener("click", deleteActiveTrip);
 
+  taxonomy = await fetchJSON("/api/taxonomy");
+  groupNames = new Set(taxonomy.groups.map((g) => g.name));
   [allMonths, allCategories] = await Promise.all([fetchJSON("/api/months"), fetchJSON("/api/categories")]);
   loadReview();
   loadTrips();
